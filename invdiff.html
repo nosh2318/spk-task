@@ -105,6 +105,8 @@ function group(bad) {
   }
   return out.sort((a, b) => (a.k === b.k ? 0 : a.k === 'ng' ? -1 : 1) || (a.from < b.from ? -1 : a.from > b.from ? 1 : 0));
 }
+// 11/29 オーナー：読みが5〜9時間前なのに ✅ と出ていた → 最後の読みが30分より前の 店×OTA は ✅ にせず「古い（何時の読み）」、全体も「合っています」にしない
+const STALE = 30 * 60e3, old = (r, o) => !r.read[o] || Date.now() - new Date(r.read[o]).getTime() > STALE;
 const rng = set => { const a = [...set].sort((x, y) => x - y); return a.length === 1 ? a[0] : `${a[0]}〜${a[a.length - 1]}`; };
 async function load() {
   // 配車表の数の作り直しの最中に読むと、一瞬だけ大量にずれて見えることがある（11/21 14:22 那覇 A2 で確認）→ ずれがあった店は数秒おいて読み直し、2回とも同じずれの所だけ出す
@@ -117,21 +119,24 @@ async function load() {
   let ng = 0, lo = 0, errs = 0; const bad = [];
   for (const r of res) { if (r.err) { errs++; continue; } for (const o of r.s.otas) { ng += r.per[o].ng; lo += r.per[o].lo; } bad.push(...r.bad); }
   const g = group(bad);
+  const st = []; for (const r of res) if (!r.err) for (const o of r.s.otas) if (old(r, o)) st.push(`${esc(r.s.name)} ${ON[o]}（${r.read[o] ? hm(r.read[o]) + ' の読み' : '読みなし'}）`);
+  const stl = st.length ? `<div style="font-size:14px;font-weight:600;margin-top:4px">⏳ 古い読み ${st.length}か所：${st.join('・')}</div>` : '';
   // 11/23 オーナー「価格と同じで どこがズレてるのか を表示してほしい・確認が面倒・いつ どのクラス など」：マスの下と一番上に クラス・日付・OTAの数→正しい数 を出す
   const when = x => `${esc(x.c)} ${x.from === x.to ? md(x.from) : md(x.from) + '〜' + md(x.to)} ${rng(x.vs)}→${rng(x.sbs)}`;
   const where = (sid, o) => { const L = g.filter(x => x.s.id === sid && x.o === o); if (!L.length) return '';
     return L.slice(0, 4).map(x => `<span class="w ${x.k}">${when(x)}</span>`).join('') + (L.length > 4 ? `<span class="w ${L[4].k}">ほか ${L.length - 4}件（下の一覧）</span>` : ''); };
   const so = [...new Set(g.map(x => x.s.id + '|' + x.o))];
   const top = so.slice(0, 3).map(k => { const L = g.filter(x => x.s.id + '|' + x.o === k); return `${esc(L[0].s.name)} ${ON[L[0].o]}：${L.slice(0, 3).map(when).join('・')}${L.length > 3 ? ` ほか${L.length - 3}件` : ''}`; }).join('／') + (so.length > 3 ? `／ほか ${so.length - 3}か所` : '');
-  $('big').className = 'big ' + (ng ? 'ng' : lo ? 'lo' : errs ? 'un' : 'ok');
-  $('big').innerHTML = (ng ? `🔴 売りすぎの恐れ ${ng}マス（ほかに少ない ${lo}マス）` : lo ? `🟡 売りすぎなし・少ない（売り逃し）${lo}マス` : errs ? '読めない店があります' : '✅ 全店・全 OTA が配車表と合っています')
-    + (g.length ? `<div style="font-size:14px;font-weight:600;margin-top:4px">${top}</div>` : '');
+  $('big').className = 'big ' + (ng ? 'ng' : lo ? 'lo' : errs || st.length ? 'un' : 'ok');
+  $('big').innerHTML = (ng ? `🔴 売りすぎの恐れ ${ng}マス（ほかに少ない ${lo}マス）` : lo ? `🟡 売りすぎなし・少ない（売り逃し）${lo}マス` : errs ? '読めない店があります' : st.length ? `⏳ 30分より前の読みがあり、合っているか確かめられていません（${st.length}か所）` : '✅ 全店・全 OTA が配車表と合っています')
+    + (g.length ? `<div style="font-size:14px;font-weight:600;margin-top:4px">${top}</div>` : '') + stl;
   $('mx').innerHTML = '<tr><th>店</th>' + OTAS.map(o => `<th>${ON[o]}</th>`).join('') + '</tr>' + res.map(r => '<tr><td><b>' + esc(r.s.name) + '</b>' + (r.err ? ` <span class="err">${esc(r.err)}</span>` : '') + '</td>' + OTAS.map(o => {
     if (!r.s.otas.includes(o) || r.err) return '<td><span class="c off">—</span></td>';
-    const p = r.per[o], t = r.read[o] ? `<span class="t">読 ${hm(r.read[o])}</span>` : '';
+    const p = r.per[o], t = r.read[o] ? `<span class="t">読 ${hm(r.read[o])}${old(r, o) ? '（古い）' : ''}</span>` : '';
     if (p.ng) return `<td><span class="c ng">🔴 多い ${p.ng}</span>${p.lo ? `<span class="t">少ない ${p.lo}</span>` : ''}${where(r.s.id, o)}${t}</td>`;
     if (p.lo) return `<td><span class="c lo">🟡 少ない ${p.lo}</span>${where(r.s.id, o)}${t}</td>`;
     if (!p.ok) return `<td><span class="c un">未読</span>${t}</td>`;
+    if (old(r, o)) return `<td><span class="c un">⏳ 古い</span>${t}</td>`;
     return `<td><span class="c ok">✅</span>${t}</td>`;
   }).join('') + '</tr>').join('');
   $('ls').innerHTML = g.length ? '<tr><th>店・OTA</th><th>クラス</th><th>日付</th><th>OTA の数 → 正しい数</th></tr>' + g.map(x =>
