@@ -121,7 +121,7 @@ body{font-family:-apple-system,BlinkMacSystemFont,'Segoe UI','Hiragino Kaku Goth
 //    - index.html(このローダー)は絶対キャッシュしない = 常にネットワークで最新版を取得
 //    - sw.js は SW_V(=?v値)を含むキャッシュキーで、版が上がれば旧キャッシュを自動掃除
 //    - sw.js?v=<版> を上げれば .update() で確実に新SWへ入替 → activateで旧キャッシュ全削除
-var CV='spk-v1241';
+var CV='spk-v1242';
 if('serviceWorker' in navigator){
   navigator.serviceWorker.register('./sw.js?v=1061').then(function(r){try{r.update();}catch(e){}}).catch(function(){});
 }
@@ -22897,6 +22897,171 @@ function DmgShareIcon({code,size}){
 /* ==========================================
    InventoryTab 在庫管理（予約ごとの対応状況を一元管理）
    ========================================== */
+// ★ 2026-11-29 事故タブ（Slack「sapporo_車両管理」の【事故報告】を自動で記録。高松 BT の事故タブと同じ作り）。記録は読むだけ（書くのは EF accident-sync）。案件だけ APP が書く。
+//   車種＝車両マスタ／お客様名・補償＝予約から引く（投稿の手書きは使わない）。設計: spk-task docs/設計_事故データ_札幌那覇_2026-11-29.md
+const ACC_EF="https://ckrxttbnawkclshczsia.supabase.co/functions/v1/accident-sync";const ACC_STORE="spk";
+async function accFetch(body){const s=await sb.auth.getSession();const tk=s&&s.data&&s.data.session&&s.data.session.access_token;if(!tk)throw new Error("ログインが切れています。再ログインしてください");return fetch(ACC_EF,{method:"POST",headers:{"Authorization":"Bearer "+tk,"Content-Type":"application/json"},body:JSON.stringify({...body,store:ACC_STORE})});}
+function accClean(t){return String(t||"").replace(/<tel:[^|>]*\|([^>]*)>/g,"$1").replace(/<(https?:[^|>]*)\|([^>]*)>/g,"$2").replace(/<(https?:[^>]*)>/g,"$1").replace(/<@[A-Z0-9]+>/g,"").replace(/&amp;/g,"&").replace(/&lt;/g,"<").replace(/&gt;/g,">").trim();}
+function AccidentPhotos({files}){
+  const [urls,setUrls]=React.useState(null);const [err,setErr]=React.useState("");
+  const imgs=(files||[]).filter(f=>/^image\//.test(f.mimetype||""));
+  React.useEffect(()=>()=>{(urls||[]).forEach(u=>{try{URL.revokeObjectURL(u);}catch(e){}});},[urls]);
+  if(!imgs.length)return <span style={{color:"#94a3b8"}}>なし</span>;
+  if(!urls)return <button onClick={async()=>{setErr("");try{const out=[];for(const f of imgs){const r=await accFetch({action:"image",file_id:f.id});if(r.ok)out.push(URL.createObjectURL(await r.blob()));}setUrls(out);if(!out.length)setErr("写真を開けませんでした");}catch(e){setErr(e.message||String(e));}}} style={{fontSize:12,padding:"4px 10px",borderRadius:6,border:"1px solid #cbd5e1",background:"#fff",fontWeight:700}}>📷 写真を見る（{imgs.length}枚）</button>;
+  return <div style={{display:"flex",flexWrap:"wrap",gap:6}}>{urls.map((u,i)=><a key={i} href={u} target="_blank" rel="noopener"><img src={u} style={{width:96,height:96,objectFit:"cover",borderRadius:6,border:"1px solid #e2e8f0"}}/></a>)}{err&&<span style={{color:"#b91c1c",fontSize:11}}>{err}</span>}</div>;
+}
+// 案件（担当・修理・保険/請求）：人が書く表 accident_cases。1回の操作で1項目だけ書く。Slack 取込はこの表に書かない
+const ACC_REPAIR=["未着手","見積中","修理中","修理完了","修理しない"];
+const ACC_INS=["未確認","不要","対応中","完了"];
+const accDone=c=>!!c&&(c.repair_status==="修理完了"||c.repair_status==="修理しない")&&(c.insurance_status==="不要"||c.insurance_status==="完了")&&(c.repair_cost!=null||c.repair_status==="修理しない");
+function AccidentTab({sb,vehicles,staff,data,fleet}){
+  const [rows,setRows]=React.useState(null);
+  const [resv,setResv]=React.useState({});
+  const [msg,setMsg]=React.useState("Slackから取り込み中…");
+  const [open,setOpen]=React.useState({});
+  const [cases,setCases]=React.useState({});
+  const [onlyOpen,setOnlyOpen]=React.useState(false);
+  const [saving,setSaving]=React.useState("");
+  const [caseErr,setCaseErr]=React.useState({});
+  const load=React.useCallback(async()=>{
+    const{data:a,error}=await sb.from("accident_reports").select("*").eq("deleted",false).order("posted_at",{ascending:false}).limit(1000);
+    if(error){setMsg("読み込めませんでした: "+error.message);return;}
+    const{data:rp}=await sb.from("accident_replies").select("parent_ts,slack_ts,text_raw,files,posted_at").eq("deleted",false).order("posted_at",{ascending:true}).limit(5000);
+    const g={};(rp||[]).forEach(x=>{(g[x.parent_ts]=g[x.parent_ts]||[]).push(x);});
+    setRows((a||[]).map(r=>({...r,_replies:g[r.slack_ts]||[]})));
+    const{data:cs}=await sb.from("accident_cases").select("*").limit(5000);const cm={};(cs||[]).forEach(c=>{cm[c.id]=c;});setCases(cm);
+    const ids=[...new Set((a||[]).map(r=>r.reservation_id).filter(Boolean))];
+    if(ids.length){const{data:rv}=await sb.from("reservations").select("id,name,insurance").in("id",ids);const m={};(rv||[]).forEach(x=>{m[x.id]=x;});setResv(m);}
+  },[sb]);
+  React.useEffect(()=>{if(!sb)return;let on=true;(async()=>{
+    try{const r=await accFetch({action:"sync"});const j=await r.json().catch(()=>({}));if(on)setMsg(j&&j.ok?"":"Slackの取り込みに失敗しました（表示は前回までの記録です）"+(j&&j.failed?"："+j.failed+"件":"")+(j&&j.error?"："+j.error:""));}catch(e){if(on)setMsg("Slackの取り込みに失敗しました（表示は前回までの記録です）："+(e.message||e));}
+    if(on)await load();
+  })();return()=>{on=false;};},[sb,load]);
+  const setCase=async(id,field,val)=>{
+    setSaving(id+field);setCaseErr(x=>({...x,[id]:""}));let ok=false;
+    try{
+      let{data,error}=await sb.from("accident_cases").update({[field]:val}).eq("id",id).select("*");
+      if(!error&&(!data||!data.length)){const ins=await sb.from("accident_cases").insert({id,[field]:val}).select("*");data=ins.data;error=ins.error;
+        if(error&&error.code==="23505"){const u2=await sb.from("accident_cases").update({[field]:val}).eq("id",id).select("*");data=u2.data;error=u2.error;}}
+      if(error)throw error;
+      if(data&&data[0])setCases(c=>({...c,[id]:data[0]}));
+      ok=true;
+    }catch(e){setCaseErr(x=>({...x,[id]:"保存できませんでした（元に戻しました）："+(e.message||e)}));}
+    setSaving("");return ok;
+  };
+  const vByCode=React.useMemo(()=>{const m={};(vehicles||[]).forEach(v=>{m[v.code]=v;});return m;},[vehicles]);
+  const list=rows||[];
+  // 同じ予約で何回目の事故か（投稿順）
+  const seq=React.useMemo(()=>{const c={},o={};[...list].sort((a,b)=>String(a.posted_at).localeCompare(String(b.posted_at))).forEach(r=>{if(!r.reservation_id)return;c[r.reservation_id]=(c[r.reservation_id]||0)+1;o[r.slack_ts]=c[r.reservation_id];});return o;},[list]);
+  const monthKey=r=>String(r.occurred_on||new Date(new Date(r.posted_at).getTime()+9*3600e3).toISOString().slice(0,10)).slice(0,7);
+  // サマリ（月別／年別）：件数・修理費・クラス統計。詳細はその月（年）を開いて見る。クラス＝車両マスタの type
+  const [mode,setMode]=React.useState("月");
+  const [openG,setOpenG]=React.useState({});
+  const clsRep=React.useMemo(()=>{const m={};(vehicles||[]).forEach(v=>{if(!v||v.active===false||!v.type)return;const c=m[v.type]=m[v.type]||{};const nm=String(v.name||"").replace(/[\s①-⑳]+$/,"").replace(/([ァ-ヶー一-龠])[0-9０-９]+$/,"$1")||v.name;c[nm]=(c[nm]||0)+1;});const o={};Object.entries(m).forEach(([t,c])=>{const ns=Object.entries(c).sort((a,b)=>b[1]-a[1]).map(x=>x[0]);o[t]=ns.slice(0,2).join("・")+(ns.length>2?"など":"");});return o;},[vehicles]);
+  const clsName=c=>clsRep[c]?c+"（"+clsRep[c]+"）":c;
+  const clsOf=r=>{const v=r.vehicle_code&&vByCode[r.vehicle_code];return (v&&v.type)||"不明";};
+  const today=new Date(Date.now()+9*3600e3).toISOString().slice(0,10);
+  const thisMonth=new Date(Date.now()+9*3600e3).toISOString().slice(0,7);
+  const rentals=React.useMemo(()=>{const m={};(data||[]).forEach(x=>{if(!x||x.status==="cancelled")return;const d=String(x.lendDate||"").slice(0,10);if(!/^\d{4}-\d{2}-\d{2}$/.test(d)||d>today)return;const k=mode==="年"?d.slice(0,4):d.slice(0,7);const t=m[k]=m[k]||{n:0,cls:{}};t.n++;const v=fleet&&fleet[x.id]&&vByCode[fleet[x.id]];const c=(v&&v.type)||"不明";t.cls[c]=(t.cls[c]||0)+1;});return m;},[data,fleet,vByCode,mode,today]);
+  const [view,setView]=React.useState("解析");
+  const [anaYear,setAnaYear]=React.useState("");
+  const ana=React.useMemo(()=>{const mon={},yr={};const add=(o,k)=>o[k]=o[k]||{k,rent:0,n:0,done:0,stop:0,light:0,cost:0,inc:0,noCost:0,cls:{}};const ac=(o,c)=>o.cls[c]=o.cls[c]||{rent:0,n:0,cost:0,inc:0};
+    list.forEach(r=>{const mk=monthKey(r);const cs=cases[r.id]||{};const c=clsOf(r);[add(mon,mk),add(yr,mk.slice(0,4))].forEach(o=>{o.n++;if(accDone(cases[r.id]))o.done++;if(r.stop_sale==="する")o.stop++;else if(r.stop_sale==="しない")o.light++;if(cs.repair_cost!=null)o.cost+=cs.repair_cost;else if(cs.repair_status!=="修理しない")o.noCost++;o.inc+=cs.claim_amount||0;const x=ac(o,c);x.n++;x.cost+=cs.repair_cost||0;x.inc+=cs.claim_amount||0;});});
+    const first=Object.keys(mon).sort()[0];if(!first)return{months:[],years:[]};
+    (data||[]).forEach(x=>{if(!x||x.status==="cancelled")return;const d=String(x.lendDate||"").slice(0,10);if(!/^\d{4}-\d{2}-\d{2}$/.test(d)||d>today||d.slice(0,7)<first)return;const v=fleet&&fleet[x.id]&&vByCode[fleet[x.id]];const c=(v&&v.type)||"不明";[add(mon,d.slice(0,7)),add(yr,d.slice(0,4))].forEach(o=>{o.rent++;ac(o,c).rent++;});});
+    const months=[];for(let y=+first.slice(0,4),m=+first.slice(5);;){const k=y+"-"+String(m).padStart(2,"0");if(k>thisMonth)break;months.push(add(mon,k));m++;if(m>12){m=1;y++;}}
+    return{months:months.reverse(),years:Object.values(yr).filter(o=>o.k>=first.slice(0,4)).sort((a,b)=>b.k.localeCompare(a.k))};},[list,cases,data,fleet,vByCode,today,thisMonth]);
+  const rate=(n,d)=>d?(Math.round(n/d*1000)/10).toFixed(1)+"%":"—";
+  const groups=React.useMemo(()=>{const m={};list.forEach(r=>{const mk=monthKey(r);const k=mode==="年"?mk.slice(0,4):mk;const g=m[k]=m[k]||{k,items:[],all:0,cost:0,inc:0,noCost:0,stop:0,light:0,cls:{},act:0};g.all++;if(!accDone(cases[r.id]))g.act++;const cs=cases[r.id]||{};if(cs.repair_cost!=null)g.cost+=cs.repair_cost;else if(cs.repair_status!=="修理しない")g.noCost++;g.inc+=cs.claim_amount||0;if(r.stop_sale==="する")g.stop++;else if(r.stop_sale==="しない")g.light++;const c=clsOf(r);const cc=g.cls[c]=g.cls[c]||{n:0,cost:0};cc.n++;cc.cost+=cs.repair_cost||0;if(!(onlyOpen&&accDone(cases[r.id])))g.items.push(r);});return Object.values(m).filter(g=>g.items.length).sort((a,b)=>b.k.localeCompare(a.k));},[list,mode,vByCode,cases,onlyOpen]);
+  const nActive=list.filter(r=>!accDone(cases[r.id])).length;
+  const nThisMonth=list.filter(r=>monthKey(r)===thisMonth).length;
+  const yen=n=>"¥"+Number(n||0).toLocaleString();
+  const sgn=n=>(n<0?"−":n>0?"+":"")+"¥"+Math.abs(Number(n||0)).toLocaleString();
+  const fmtD=s=>{if(!s)return"";const p=String(s).slice(0,10).split("-");return Number(p[1])+"/"+Number(p[2]);};
+  const Row=({k,v})=><div style={{display:"flex",gap:8,fontSize:13,lineHeight:1.5}}><div style={{width:84,flexShrink:0,color:"#64748b"}}>{k}</div><div style={{flex:1,minWidth:0,wordBreak:"break-word"}}>{v||<span style={{color:"#cbd5e1"}}>—</span>}</div></div>;
+  return <div style={{maxWidth:760,margin:"0 auto",padding:"4px 0 24px"}}>
+    <div style={{display:"flex",alignItems:"center",gap:8,margin:"4px 0 8px"}}><h2 style={{fontSize:16,fontWeight:800,margin:0}}>🚨 事故</h2>
+      {["解析","案件"].map(x=><button key={x} onClick={()=>setView(x)} style={{fontSize:13,fontWeight:800,padding:"4px 16px",borderRadius:16,border:"1px solid "+(view===x?"#1e293b":"#cbd5e1"),background:view===x?"#1e293b":"#fff",color:view===x?"#fff":"#334155"}}>{x}</button>)}</div>
+    <div style={{display:"flex",gap:8,marginBottom:8}}>
+      <div style={{flex:1,background:"#fff",border:"1px solid #e2e8f0",borderRadius:10,padding:"8px 12px"}}><div style={{fontSize:11,color:"#64748b"}}>累計</div><div style={{fontSize:22,fontWeight:900}}>{list.length}<span style={{fontSize:12,fontWeight:700}}> 件</span></div></div>
+      <div style={{flex:1,background:"#fff",border:"1px solid #e2e8f0",borderRadius:10,padding:"8px 12px"}}><div style={{fontSize:11,color:"#64748b"}}>うち対応完了</div><div style={{fontSize:22,fontWeight:900,color:"#16a34a"}}>{list.length-nActive}<span style={{fontSize:12,fontWeight:700}}> 件</span></div></div>
+      <div style={{flex:1,background:"#fff",border:"1px solid #e2e8f0",borderRadius:10,padding:"8px 12px"}}><div style={{fontSize:11,color:"#64748b"}}>うち対応中</div><div style={{fontSize:22,fontWeight:900,color:nActive?"#b45309":"#16a34a"}}>{nActive}<span style={{fontSize:12,fontWeight:700}}> 件</span></div></div>
+    </div>
+    {view==="案件"&&list.length>0&&<div style={{display:"flex",gap:6,marginBottom:8}}>{["月","年"].map(x=><button key={x} onClick={()=>{setMode(x);setOpenG({});}} style={{fontSize:12,fontWeight:800,padding:"4px 14px",borderRadius:16,border:"1px solid "+(mode===x?"#1e293b":"#cbd5e1"),background:mode===x?"#1e293b":"#fff",color:mode===x?"#fff":"#334155"}}>{x}別</button>)}<button onClick={()=>setOnlyOpen(v=>!v)} style={{marginLeft:"auto",fontSize:12,fontWeight:800,padding:"4px 14px",borderRadius:16,border:"1px solid "+(onlyOpen?"#b45309":"#cbd5e1"),background:onlyOpen?"#b45309":"#fff",color:onlyOpen?"#fff":"#334155"}}>対応中のみ</button></div>}
+    {msg&&<div style={{fontSize:12,color:msg.indexOf("失敗")>=0||msg.indexOf("読み込めません")>=0?"#b91c1c":"#64748b",marginBottom:8}}>{msg}</div>}
+    {rows&&!list.length&&<div style={{padding:24,textAlign:"center",color:"#94a3b8",fontSize:13}}>事故の記録はまだありません</div>}
+    {view==="解析"&&list.length>0&&(()=>{
+      const th={padding:"6px 6px",fontSize:11,color:"#64748b",fontWeight:700,textAlign:"right",whiteSpace:"nowrap",borderBottom:"1px solid #e2e8f0"};
+      const td={padding:"6px 6px",fontSize:12,textAlign:"right",whiteSpace:"nowrap",borderBottom:"1px solid #f1f5f9"};
+      const Tbl=({rows,label})=><div style={{background:"#fff",border:"1px solid #e2e8f0",borderRadius:10,overflowX:"auto",marginBottom:12}}><table style={{width:"100%",borderCollapse:"collapse"}}><thead><tr>{[label,"貸出","事故","事故率","対応完了","売り止め","軽傷","支出（修理費）","収入（補償請求）","収支"].map((h,i)=><th key={h} style={{...th,textAlign:i?"right":"left"}}>{h}</th>)}</tr></thead>
+        <tbody>{rows.map(o=><tr key={o.k}><td style={{...td,textAlign:"left",fontWeight:800}}>{o.k.length>4?o.k.slice(0,4)+"/"+Number(o.k.slice(5)):o.k+"年"}</td><td style={td}>{o.rent}</td><td style={{...td,fontWeight:800}}>{o.n}</td><td style={{...td,fontWeight:800,color:o.n?"#b91c1c":"#16a34a"}}>{rate(o.n,o.rent)}</td><td style={{...td,fontWeight:700,color:o.done<o.n?"#b45309":"#16a34a"}}>{o.done}/{o.n}</td><td style={{...td,color:"#b91c1c"}}>{o.stop}</td><td style={{...td,color:"#16a34a"}}>{o.light}{o.n-o.stop-o.light>0&&<div style={{fontSize:10,color:"#94a3b8",fontWeight:700}}>未記入 {o.n-o.stop-o.light}</div>}</td><td style={{...td,fontWeight:700}}>{yen(o.cost)}{o.noCost>0&&<div style={{fontSize:10,color:"#b91c1c",fontWeight:700}}>未入力 {o.noCost}件</div>}</td><td style={{...td,fontWeight:700,color:"#2563eb"}}>{yen(o.inc)}</td><td style={{...td,fontWeight:900,color:o.inc-o.cost<0?"#b91c1c":"#16a34a"}}>{sgn(o.inc-o.cost)}</td></tr>)}</tbody></table></div>;
+      const y=anaYear||(ana.years[0]&&ana.years[0].k)||"";const yo=ana.years.find(o=>o.k===y);
+      return <div>
+        <div style={{fontSize:13,fontWeight:800,margin:"4px 0 6px"}}>年間</div>
+        <Tbl rows={ana.years} label="年"/>
+        <div style={{fontSize:13,fontWeight:800,margin:"4px 0 6px"}}>月別</div>
+        <Tbl rows={ana.months} label="月"/>
+        {yo&&<div><div style={{display:"flex",alignItems:"center",gap:8,margin:"4px 0 6px"}}><span style={{fontSize:13,fontWeight:800}}>クラス別</span>{ana.years.length>1&&<select value={y} onChange={e=>setAnaYear(e.target.value)} style={{fontSize:12}}>{ana.years.map(o=><option key={o.k} value={o.k}>{o.k}年</option>)}</select>}{ana.years.length<=1&&<span style={{fontSize:12,color:"#64748b"}}>{y}年</span>}</div>
+          <div style={{background:"#fff",border:"1px solid #e2e8f0",borderRadius:10,overflowX:"auto",marginBottom:12}}><table style={{width:"100%",borderCollapse:"collapse"}}><thead><tr>{["クラス","貸出","事故","事故率","支出","収入","収支"].map((h,i)=><th key={h} style={{...th,textAlign:i?"right":"left"}}>{h}</th>)}</tr></thead>
+            <tbody>{Object.entries(yo.cls).sort((a,b)=>b[1].n-a[1].n||b[1].rent-a[1].rent).map(([c,x])=><tr key={c}><td style={{...td,textAlign:"left",fontWeight:800,whiteSpace:"normal"}}>{clsName(c)}</td><td style={td}>{x.rent}</td><td style={{...td,fontWeight:800}}>{x.n}</td><td style={{...td,fontWeight:800,color:x.n?"#b91c1c":"#16a34a"}}>{rate(x.n,x.rent)}</td><td style={{...td,fontWeight:700}}>{yen(x.cost)}</td><td style={{...td,fontWeight:700,color:"#2563eb"}}>{yen(x.inc)}</td><td style={{...td,fontWeight:900,color:x.inc-x.cost<0?"#b91c1c":"#16a34a"}}>{sgn(x.inc-x.cost)}</td></tr>)}</tbody></table></div></div>}
+        <div style={{fontSize:11,color:"#94a3b8",lineHeight:1.6}}>事故率＝事故件数÷貸出件数（貸出はキャンセル以外の予約を貸出日で数え、今日まで）。支出＝入力済みの修理費、収入＝入力済みの補償請求（お客様への請求）、収支＝収入−支出。軽傷＝売り止め「しない」（稼働に問題なし）。売り止めが書かれていない事故は「未記入」で、どちらにも数えません。貸出は事故の記録を始めた月（{ana.months.length?ana.months[ana.months.length-1].k.replace("-","/"):""}）から数えます。</div>
+      </div>;})()}
+    {view==="案件"&&groups.map((g,gi)=>{const isOpen=openG[g.k]!==undefined?openG[g.k]:gi===0;return <div key={g.k} style={{marginBottom:10}}>
+      <button onClick={()=>setOpenG(o=>({...o,[g.k]:!isOpen}))} style={{width:"100%",textAlign:"left",background:"#f8fafc",border:"1px solid #cbd5e1",borderRadius:10,padding:"10px 12px",display:"flex",alignItems:"center",gap:10,flexWrap:"wrap",marginBottom:isOpen?6:0}}>
+        <span style={{fontSize:15,fontWeight:900}}>{g.k.slice(0,4)}年{g.k.length>4?Number(g.k.slice(5))+"月":""}</span>
+        <span style={{fontSize:14,fontWeight:800}}>{g.all}件</span>
+        <span style={{fontSize:13,fontWeight:700}}>事故率 {rate(g.all,(rentals[g.k]||{}).n)}<span style={{fontSize:11,fontWeight:400,color:"#64748b"}}>（貸出 {(rentals[g.k]||{}).n||0}件）</span></span>
+        <span style={{fontSize:13,fontWeight:700}}>支出 {yen(g.cost)}／<span style={{color:"#2563eb"}}>収入 {yen(g.inc)}</span>／<span style={{color:g.inc-g.cost<0?"#b91c1c":"#16a34a"}}>収支 {sgn(g.inc-g.cost)}</span></span>
+        <span style={{fontSize:12}}><span style={{color:"#b91c1c",fontWeight:700}}>売り止め {g.stop}</span>／<span style={{color:"#16a34a",fontWeight:700}}>軽傷（稼働OK） {g.light}</span>{g.all-g.stop-g.light>0&&<span style={{color:"#94a3b8",fontWeight:700}}>／未記入 {g.all-g.stop-g.light}</span>}</span>
+        {g.noCost>0&&<span style={{fontSize:12,fontWeight:700,color:"#b91c1c"}}>修理費未入力 {g.noCost}件</span>}
+        <span style={{fontSize:12,fontWeight:700,color:"#16a34a"}}>対応完了 {g.all-g.act}件</span>
+        {g.act>0&&<span style={{fontSize:12,fontWeight:700,color:"#b45309"}}>対応中 {g.act}件</span>}
+        <span style={{marginLeft:"auto",color:"#64748b"}}>{isOpen?"▲":"▼"}</span>
+      </button>
+      {isOpen&&<div style={{display:"flex",flexWrap:"wrap",gap:6,margin:"0 0 8px",fontSize:12}}><span style={{color:"#64748b",fontWeight:700}}>クラス別</span>{Object.entries(g.cls).sort((a,b)=>b[1].n-a[1].n||b[1].cost-a[1].cost).map(([c,x])=><span key={c} style={{background:"#fff",border:"1px solid #e2e8f0",borderRadius:6,padding:"1px 8px"}}><b>{clsName(c)}</b> {x.n}件 {yen(x.cost)} 事故率 {rate(x.n,((rentals[g.k]||{}).cls||{})[c])}</span>)}</div>}
+      {isOpen&&g.items.map(r=>{
+      const rv=r.reservation_id&&resv[r.reservation_id];const v=r.vehicle_code&&vByCode[r.vehicle_code];
+      const car=v?(v.name+" "+(v.no||r.plate4||"")+(v.type?"（"+v.type+"）":"")):(r.plate4||"");
+      const n=seq[r.slack_ts];const warn=r.match_status==="食い違い"||r.match_status==="不明";
+      return <div key={r.slack_ts} style={{background:"#fff",border:"1px solid "+(warn?"#fca5a5":"#e2e8f0"),borderRadius:12,padding:12,marginBottom:10}}>
+        <div style={{display:"flex",alignItems:"center",gap:6,flexWrap:"wrap",marginBottom:6}}>
+          <span style={{fontSize:14,fontWeight:800}}>{r.occurred_on?fmtD(r.occurred_on):fmtD(new Date(new Date(r.posted_at).getTime()+9*3600e3).toISOString())+"（投稿日）"}　{car||"車両?"}</span>
+          {n>1&&<span style={{fontSize:11,fontWeight:800,color:"#fff",background:"#dc2626",borderRadius:4,padding:"1px 6px"}}>{n}回目</span>}
+          {r.stop_sale==="する"&&<span style={{fontSize:11,fontWeight:800,color:"#b91c1c",border:"1px solid #b91c1c",borderRadius:4,padding:"0 6px"}}>売り止め</span>}
+          {warn&&<span style={{fontSize:11,fontWeight:700,color:"#b91c1c"}}>⚠️ {r.match_note||"予約と照合できません"}</span>}
+          {r.match_status==="推定"&&<span style={{fontSize:11,color:"#a16207"}}>（予約は推定）</span>}
+        </div>
+        {(()=>{const c=cases[r.id]||{};const done=accDone(cases[r.id]);const sel={fontSize:12,padding:"3px 4px",borderRadius:6,border:"1px solid #cbd5e1",background:"#fff",fontWeight:700};const busy=saving.indexOf(r.id)===0;
+          return <div style={{display:"flex",alignItems:"center",gap:8,flexWrap:"wrap",background:done?"#f0fdf4":"#fffbeb",border:"1px solid "+(done?"#bbf7d0":"#fde68a"),borderRadius:8,padding:"6px 8px",marginBottom:8,opacity:busy?0.6:1}}>
+            <span style={{fontSize:12,fontWeight:900,color:done?"#16a34a":"#b45309"}}>{done?"✅ 対応完了":"🟡 対応中"}</span>
+            <label style={{fontSize:12,color:"#64748b"}}>担当 <select disabled={busy} value={c.assignee||""} onChange={e=>setCase(r.id,"assignee",e.target.value||null)} style={sel}><option value="">未定</option>{[...new Set([...(staff||[]).map(x=>x.name),...(c.assignee?[c.assignee]:[])])].filter(Boolean).map(n=><option key={n} value={n}>{n}</option>)}</select></label>
+            <label style={{fontSize:12,color:"#64748b"}}>修理 <select disabled={busy} value={c.repair_status||"未着手"} onChange={e=>setCase(r.id,"repair_status",e.target.value)} style={sel}>{ACC_REPAIR.map(x=><option key={x}>{x}</option>)}</select></label>
+            <label style={{fontSize:12,color:"#64748b"}}>保険・請求 <select disabled={busy} value={c.insurance_status||"未確認"} onChange={e=>setCase(r.id,"insurance_status",e.target.value)} style={sel}>{ACC_INS.map(x=><option key={x}>{x}</option>)}</select></label>
+            {[["repair_cost","修理費",c.repair_status!=="修理しない"],["claim_amount","補償請求",false]].map(([f,lb,req])=>{const cur=c[f]==null?null:c[f];return <label key={f} style={{fontSize:12,color:"#64748b"}}>{lb} <input key={r.id+":"+f+":"+(cur==null?"":cur)} readOnly={saving===r.id+f} inputMode="numeric" placeholder={req?"必須":""} defaultValue={cur==null?"":Number(cur).toLocaleString()} onKeyDown={e=>{if(e.key==="Enter")e.currentTarget.blur();}} onBlur={async e=>{const el=e.target;const back=()=>{el.value=cur==null?"":Number(cur).toLocaleString();};
+              const t=el.value.replace(/[０-９]/g,ch=>String.fromCharCode(ch.charCodeAt(0)-0xFEE0)).replace(/[,，、\s円¥￥]/g,"");
+              if(t!==""&&!/^[0-9]+$/.test(t)){back();setCaseErr(x=>({...x,[r.id]:lb+"は数字だけで入れてください（例 85000）"}));return;}
+              const n=t===""?null:parseInt(t,10);if(n===cur){back();return;}
+              if(n!=null&&!(n<100000000)){back();setCaseErr(x=>({...x,[r.id]:lb+"が大きすぎます"}));return;}
+              const ok=await setCase(r.id,f,n);if(!ok)back();}} style={{...sel,width:96,textAlign:"right",border:"1px solid "+(req&&cur==null?"#ef4444":"#cbd5e1")}}/> 円</label>;})}
+            {caseErr[r.id]&&<span style={{fontSize:11,fontWeight:700,color:"#b91c1c",width:"100%"}}>{caseErr[r.id]}</span>}
+            {c.updated_at&&<span style={{fontSize:11,color:"#94a3b8"}}>更新 {fmtD(new Date(new Date(c.updated_at).getTime()+9*3600e3).toISOString())} {String(c.updated_by||"").split("@")[0]}</span>}
+          </div>;})()}
+        <Row k="予約番号" v={r.booking_raw||(rv&&rv.id)}/>
+        <Row k="お客様" v={r.match_status==="一致"&&rv?rv.name:(rv?<span style={{color:"#94a3b8"}}>（車と予約が一致した時だけ表示）</span>:"")}/>
+        <Row k="補償" v={rv&&rv.insurance}/>
+        <Row k="事故箇所" v={r.damage_part}/>
+        <Row k="売り止め" v={r.stop_sale&&(r.stop_sale+"（記録のみ・ブロックは配車表で）")}/>
+        <Row k="今後の対応" v={r.next_action}/>
+        <Row k="写真" v={<AccidentPhotos files={[...(r.files||[]),...r._replies.flatMap(x=>x.files||[])]}/>}/>
+        <div style={{display:"flex",gap:12,marginTop:6,fontSize:12}}>
+          {r._replies.length>0&&<button onClick={()=>setOpen(o=>({...o,[r.slack_ts]:!o[r.slack_ts]}))} style={{background:"none",border:"none",color:"#2563eb",padding:0,fontWeight:700}}>続報 {r._replies.length}件 {open[r.slack_ts]?"▲":"▼"}</button>}
+          {r.permalink&&<a href={r.permalink} target="_blank" rel="noopener" style={{color:"#2563eb"}}>Slackで開く</a>}
+        </div>
+        {open[r.slack_ts]&&<div style={{marginTop:6,borderTop:"1px dashed #e2e8f0",paddingTop:6}}>{r._replies.map(x=><div key={x.slack_ts} style={{fontSize:12,color:"#334155",whiteSpace:"pre-wrap",marginBottom:6}}><span style={{color:"#94a3b8"}}>{fmtD(new Date(new Date(x.posted_at).getTime()+9*3600e3).toISOString())}</span> {accClean(x.text_raw)||((x.files||[]).length?"（写真 "+x.files.length+"枚）":"")}</div>)}</div>}
+      </div>;})}
+    </div>;})}
+  </div>;
+}
 function InventoryTab({data,sb,store,vehicles,maintenance,onCancel}){
   const today=new Date().toLocaleDateString("sv-SE",{timeZone:"Asia/Tokyo"});
   // ★2026-08-17 車検/点検/修理の入庫予定を「全媒体 調整対象」の行として在庫管理に表示（発生元媒体が無い＝在庫調整のみ要）
@@ -25070,7 +25235,7 @@ function App(){
   },[data]);
 
   const oc=useMemo(()=>{const c={};data.forEach(t=>{c[t.ota]=(c[t.ota]||0)+1;});return c;},[data]);
-  const navItems=[{id:"top",ico:"🏠",l:"TOP"},{id:"notices",ico:"📢",l:"お知らせ"},{id:"import",ico:"📁",l:"CSV"},{id:"budget_pl",ico:"📊",l:"予算実績"},{id:"cfcash",ico:"💵",l:"実入金CF",external:true,url:"cf-cash.html"},{id:"seasonal",ico:"💹",l:"価格",external:true,url:"price-optimizer.html?store=spk"},{id:"pricing_strategy",ico:"💰",l:"価格戦略",external:true,url:"price-hub.html"},{id:"staff",ico:"👥",l:"スタッフ"},{id:"shift",ico:"📅",l:"出勤簿"},{id:"attendance",ico:"⏰",l:"給与"},{id:"kintai",ico:"📋",l:"勤怠管理",external:true,url:"kintai.html"},{id:"fleet",ico:"🚗",l:"配車"},{id:"inventory",ico:"📦",l:"在庫管理"},{id:"jalanpay",ico:"💳",l:"決済"},{id:"kdcancel",ico:"🔑",l:"KEYDROP"},{id:"vehicle",ico:"🔧",l:"車両"},{id:"vehicle_rank",ico:"🏆",l:"車両ランキング"},{id:"tire",ico:"🛞",l:"タイヤ"},{id:"daily_report",ico:"📋",l:"日報"},{id:"vehicle_pl",ico:"📊",l:"車両P&L",external:true,url:"vehicle-pl.html"},{id:"partner_pl",ico:"🚗",l:"協力会社P&L",external:true,url:"partner.html?owner=PARTNER_TEST"},{id:"parking",ico:"🅿️",l:"駐車場"},{id:"accounting",ico:"💰",l:"会計"},{id:"recv_invoice",ico:"📥",l:"受領請求書"},{id:"customer",ico:"👑",l:"顧客"},{id:"todo",ico:"✅",l:"タスク管理"},{id:"data",ico:"📋",l:"データ"},{id:"history",ico:"📜",l:"過去"},{id:"license",ico:"🪪",l:"免許証",external:true}];
+  const navItems=[{id:"top",ico:"🏠",l:"TOP"},{id:"notices",ico:"📢",l:"お知らせ"},{id:"accident",ico:"🚨",l:"事故"},{id:"import",ico:"📁",l:"CSV"},{id:"budget_pl",ico:"📊",l:"予算実績"},{id:"cfcash",ico:"💵",l:"実入金CF",external:true,url:"cf-cash.html"},{id:"seasonal",ico:"💹",l:"価格",external:true,url:"price-optimizer.html?store=spk"},{id:"pricing_strategy",ico:"💰",l:"価格戦略",external:true,url:"price-hub.html"},{id:"staff",ico:"👥",l:"スタッフ"},{id:"shift",ico:"📅",l:"出勤簿"},{id:"attendance",ico:"⏰",l:"給与"},{id:"kintai",ico:"📋",l:"勤怠管理",external:true,url:"kintai.html"},{id:"fleet",ico:"🚗",l:"配車"},{id:"inventory",ico:"📦",l:"在庫管理"},{id:"jalanpay",ico:"💳",l:"決済"},{id:"kdcancel",ico:"🔑",l:"KEYDROP"},{id:"vehicle",ico:"🔧",l:"車両"},{id:"vehicle_rank",ico:"🏆",l:"車両ランキング"},{id:"tire",ico:"🛞",l:"タイヤ"},{id:"daily_report",ico:"📋",l:"日報"},{id:"vehicle_pl",ico:"📊",l:"車両P&L",external:true,url:"vehicle-pl.html"},{id:"partner_pl",ico:"🚗",l:"協力会社P&L",external:true,url:"partner.html?owner=PARTNER_TEST"},{id:"parking",ico:"🅿️",l:"駐車場"},{id:"accounting",ico:"💰",l:"会計"},{id:"recv_invoice",ico:"📥",l:"受領請求書"},{id:"customer",ico:"👑",l:"顧客"},{id:"todo",ico:"✅",l:"タスク管理"},{id:"data",ico:"📋",l:"データ"},{id:"history",ico:"📜",l:"過去"},{id:"license",ico:"🪪",l:"免許証",external:true}];
 
   const repeaterInfo=useMemo(()=>buildRepeaterMap(data),[data]);
 
@@ -25137,6 +25302,7 @@ function App(){
                 {id:"todo",ico:"✅",l:"タスク管理",desc:"目標・担当タスク・進捗・個人/チーム評価"},
                 {id:"fleet",ico:"🚗",l:"配車",desc:"予約の車両配車・タイムライン",badge:data.length>0?data.length+"件":null},
                 {id:"inventory",ico:"📦",l:"在庫管理",desc:"予約の在庫調整・取込・送信＋車検/点検/修理の入庫(全媒体調整対象)を一元管理",badge:invTodoTotal>0?invTodoTotal+"件未対応":null},
+                {id:"accident",ico:"🚨",l:"事故",desc:"Slack「sapporo_車両管理」の【事故報告】を自動で記録。解析（事故率・収支）と案件（担当・修理費・補償請求）"},
                 {id:"parking",ico:"🅿️",l:"駐車場",desc:"入出庫・洗車・メンテ管理"},
                 {id:"jalanpay",ico:"💳",l:"じゃらん決済",desc:"じゃらん予約の決済確認",badge:(()=>{const j=data.filter(r=>r.ota==="J");const undone=j.filter(r=>!jalanPay[r.id]||jalanPay[r.id].payStatus!=="完了").length;return undone>0?undone+"件未完了":null;})()},
                 {id:"import",ico:"📁",l:"CSV取込",desc:"OTA予約CSVインポート"},
@@ -25583,6 +25749,7 @@ function App(){
           {tab==="recv_invoice"&&<ReceivedInvoicesTab sb={sb} store="spk" vehicles={vehicles}/>}
           {tab==="dmg_send"&&<div style={{padding:"12px",maxWidth:720,margin:"0 auto"}}><h2 style={{fontSize:16,fontWeight:800,margin:"4px 0 8px"}}>🩹 傷チェック送信リスト</h2><DamageSendList sb={sb} store="spk"/></div>}
           {tab==="lic_send"&&<div style={{padding:"12px",maxWidth:720,margin:"0 auto"}}><h2 style={{fontSize:16,fontWeight:800,margin:"4px 0 8px"}}>🪪 免許証チェックリスト</h2><LicenseSendList sb={sb} store="spk"/></div>}
+          {tab==="accident"&&<AccidentTab sb={sb} vehicles={vehicles} staff={staff} data={data} fleet={fleet}/>}
           {tab==="inventory"&&<InventoryTab data={data} sb={sb} store="spk" vehicles={vehicles} maintenance={maintenance} onCancel={cancelReservation}/>}
           {tab==="kdcancel"&&<div style={{height:"100%",overflowY:"auto",WebkitOverflowScrolling:"touch"}}><div style={{maxWidth:780,margin:"0 auto",padding:"4px 2px 40px"}}><KdHub/><KdTopPatternToggle/><KdActiveList/><KdChangeList/><KdCancelList/></div></div>}
           {tab==="jalanpay"&&<JalanPayment data={data} jalanPay={jalanPay} onJalanPayChange={(id,d)=>{setJalanPay(p=>({...p,[id]:d}));DB.saveJalanPayment(id,d);}}/>}
@@ -26443,7 +26610,7 @@ function VehicleRankingTab({vehicles,data,fleet,store}){
     </details>
   </div>;
 }
-const APP_VERSION="v4.7.750";
+const APP_VERSION="v4.7.751";
 // ★ 2026-05-11: APP起動時にDBへ現在バージョンを記録（GAS監視→Slack通知用）
 setTimeout(async function(){
   try{
