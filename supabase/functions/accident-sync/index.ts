@@ -4,7 +4,8 @@
 //  ・store=nha … Slack #okinawa_事故_イレギュラー報告 (C079UU0MZ44) → nha_accident_reports / nha_accident_replies（nha_reservations・nha_vehicles・nha_fleet）
 //  ・正本は Slack の投稿（人が書いたもの）。表はそこから読み取った記録で、APP からは書かない。案件（担当・修理費など）は *_accident_cases（人が書く・この関数は書かない）。
 //  ・車種・お客様名・補償は表に写さない（APP 表示時に引く）。照合相手は配車表。
-//  ・呼び出し：APP「事故」タブを開いた時（ログイン済みスタッフの JWT 必須）。cron なし・Slack Events なし。ボットは投稿しない。
+//  ・呼び出し：APP「事故」タブを開いた時（スタッフの JWT）と、Slack Events の受け口 accident-events から（合言葉）。cron なし。
+//  ・ボットが投稿するのは「新しい事故の記録に勝った1回だけ」その投稿のスレッドへの「🚨 事故を記録しました」だけ（失敗しても再送しない・取り込みは成功扱い）。
 //  ・SINCE より前の投稿は、確認済みの ts（BACKFILL）だけ。初回の取り込みは backfill（x-admin-secret）で1回。
 //    BACKFILL から外しても記録は残る（取り消しはオーナー指示で手動 SQL の deleted=true）。
 //  ・deploy: supabase functions deploy accident-sync --no-verify-jwt（認証は関数の中で行う）
@@ -284,7 +285,7 @@ async function sync(st: Store, backfill: boolean) {
   const inRange = (ts: string) => backfill || parseFloat(ts) >= SINCE || have.has(ts);
   const parents = msgs.filter((m: any) => isParent(st, m) && inRange(m.ts)).sort((a: any, b: any) => parseFloat(a.ts) - parseFloat(b.ts));
   const seen = new Set(parents.map((m: any) => m.ts));
-  const vehicles = await sbGet(`${st.veh}?select=code,name,plate_no,active`);
+  const vehicles = await sbGet(`${st.veh}?select=code,name,plate_no,type,active`);
   const now = () => new Date().toISOString();
   let ins = 0, upd = 0, del = 0, rIns = 0, rUpd = 0, rDel = 0, failed = 0;
   for (const m of parents) { try {
@@ -328,7 +329,9 @@ async function sync(st: Store, backfill: boolean) {
       Object.assign(row, { id: `${CH}:${m.ts}`, channel_id: CH, slack_ts: m.ts, source: backfill ? "backfill" : "app_sync",
         posted_at: new Date(parseFloat(m.ts) * 1000).toISOString(), poster_id: m.user || null, permalink: pl && pl.ok ? pl.permalink : null });
       const r = await sb(`${st.rep}?on_conflict=id`, { method: "POST", headers: { Prefer: "return=representation,resolution=ignore-duplicates" }, body: JSON.stringify(row) });
-      if (r.ok && ((await r.json().catch(() => [])) as any[]).length) ins++; else if (!r.ok) { console.error("insert report", r.status); failed++; continue; }
+      if (r.ok && ((await r.json().catch(() => [])) as any[]).length) { // 記録できた1回目だけ返信（同時に来ても insert に勝った1回だけ）。通知の失敗は取り込みの失敗にしない
+        ins++; if (!backfill) { try { await notify(CH, m.ts, row, vehicles); } catch (e) { console.error("[accident-sync] notify", String(e)); } } }
+      else if (!r.ok) { console.error("insert report", r.status); failed++; continue; }
     } else if (await sbWrite("PATCH", `${st.rep}?id=eq.${encodeURIComponent(CH + ":" + m.ts)}`, row)) upd++; else { failed++; continue; }
   } catch (e) { failed++; console.error("row", m.ts, String((e as Error).message || e)); } }
   // Slack から消えた投稿は墓標。見えている範囲（最古の取得 ts 以降）だけ判定＝古い投稿が見えなくなっても消さない
@@ -340,6 +343,23 @@ async function sync(st: Store, backfill: boolean) {
   const res = { ok: failed === 0, failed, parents: parents.length, inserted: ins, updated: upd, tombstoned: del, replies_inserted: rIns, replies_updated: rUpd, replies_tombstoned: rDel };
   console.log("[accident-sync]", CH, JSON.stringify(res));
   return res;
+}
+
+// ── 記録しました（事故の投稿のスレッドに1回だけ返信）。お客様名・補償は出さない ─────────
+async function notify(ch: string, ts: string, row: any, vehicles: any[]) {
+  const v = row.vehicle_code ? vehicles.find((x: any) => x.code === row.vehicle_code) : null;
+  const car = v ? `${v.name || ""} ${v.plate_no || ""}${v.type ? `（${v.type}）` : ""}`.trim() : "（車が分かりません）";
+  const resv = row.reservation_id ? `予約 ${row.reservation_id}${row.match_status === "一致" ? "" : `（${row.match_status}）`}` : "予約（分かりません）";
+  const warn = (row.match_note || "").split("／").filter((x: string) => x && !/推定/.test(x));
+  const lines = [`🚨 事故を記録しました：${car} ／ ${resv}`];
+  if (warn.length) lines.push(`⚠️ ${warn.join("・")}。この投稿を編集して直すと、記録も直ります`);
+  lines.push("担当・修理費・補償請求は APP の「事故」で入力してください");
+  const r = await fetch("https://slack.com/api/chat.postMessage", { signal: AbortSignal.timeout(5000),
+    method: "POST", headers: { Authorization: `Bearer ${SLACK_TOKEN}`, "content-type": "application/json; charset=utf-8" },
+    body: JSON.stringify({ channel: ch, thread_ts: ts, text: lines.join("\n"), unfurl_links: false }),
+  });
+  const d = await r.json().catch(() => ({}));
+  if (!d.ok) console.error("[accident-sync] notify", ch, d.error || r.status);
 }
 
 // ── 確認（service のみ・書かない） ───────────────────────
