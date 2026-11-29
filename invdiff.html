@@ -112,7 +112,7 @@ function group(bad) {
   return out.sort((a, b) => (a.k === b.k ? 0 : a.k === 'ng' ? -1 : 1) || (a.from < b.from ? -1 : a.from > b.from ? 1 : 0));
 }
 // 11/29 オーナー：読みが5〜9時間前なのに ✅ と出ていた → 最後の読みが30分より前の 店×OTA は ✅ にせず「古い（何時の読み）」、全体も「合っています」にしない
-const STALE = 30 * 60e3, old = (r, o) => !r.read[o] || Date.now() - new Date(r.read[o]).getTime() > STALE;
+const STALE = 30 * 60e3, RST = o => (['RDC', 'JLN', 'ART'].includes(o) ? 90 : 60) * 60e3, old = (r, o) => !r.read[o] || Date.now() - new Date(r.read[o]).getTime() > RST(o); // 11/29 Z8：ロボの読みは60分（RDC・じゃらん・エアトリは90分）。上限の中で点検14日を先に取り置くため
 const ago = t => t ? `${Math.round((Date.now() - new Date(t).getTime()) / 60e3)}分前` : '';
 const facts = (r, o) => { const w = r.wr[o];
   return `<span class="t">ロボの読み ${r.read[o] ? hm(r.read[o]) + '（' + ago(r.read[o]) + '）' : 'なし'}</span>`
@@ -142,7 +142,7 @@ async function load() {
   const g = group(bad);
   const st = []; for (const r of res) if (!r.err) for (const o of r.s.otas) if (old(r, o)) st.push(`${esc(r.s.name)} ${ON[o]}（${r.read[o] ? hm(r.read[o]) + ' の読み' : '読みなし'}）`);
   const wf = []; let nc = 0, nok = 0; for (const r of res) if (!r.err) for (const o of r.s.otas) { nc++; if (r.wr[o]?.ng) wf.push(`${esc(r.s.name)} ${ON[o]} ${r.wr[o].ng}`); else if (!old(r, o) && r.per[o]?.ok && !r.per[o].ng && !r.per[o].lo) nok++; }
-  const cnt = `<div style="font-size:14px;font-weight:600;margin-top:4px">店×OTA ${nc}か所：✅ 30分以内の読みで一致 ${nok}／⏳ 古い・読みなし ${st.length}／🔴 書けなかった ${wf.length}${wf.length ? '（' + wf.join('・') + '）' : ''}</div>`;
+  const cnt = `<div style="font-size:14px;font-weight:600;margin-top:4px">店×OTA ${nc}か所：✅ 60分（RDC・じゃらん・エアトリ90分）以内の読みで一致 ${nok}／⏳ 古い・読みなし ${st.length}／🔴 書けなかった ${wf.length}${wf.length ? '（' + wf.join('・') + '）' : ''}</div>`;
   const stl = cnt + (st.length ?`<div style="font-size:14px;font-weight:600;margin-top:4px">⏳ 古い読み ${st.length}か所：${st.join('・')}</div>` : '');
   // 11/23 オーナー「価格と同じで どこがズレてるのか を表示してほしい・確認が面倒・いつ どのクラス など」：マスの下と一番上に クラス・日付・OTAの数→正しい数 を出す
   const when = x => `${esc(x.c)} ${x.from === x.to ? md(x.from) : md(x.from) + '〜' + md(x.to)} ${rng(x.vs)}→${rng(x.sbs)}`;
@@ -151,7 +151,7 @@ async function load() {
   const so = [...new Set(g.map(x => x.s.id + '|' + x.o))];
   const top = so.slice(0, 3).map(k => { const L = g.filter(x => x.s.id + '|' + x.o === k); return `${esc(L[0].s.name)} ${ON[L[0].o]}：${L.slice(0, 3).map(when).join('・')}${L.length > 3 ? ` ほか${L.length - 3}件` : ''}`; }).join('／') + (so.length > 3 ? `／ほか ${so.length - 3}か所` : '');
   $('big').className = 'big ' + (ng || wf.length ? 'ng' : lo ? 'lo' : errs || st.length ? 'un' : 'ok');
-  $('big').innerHTML = (ng ?`🔴 売りすぎの恐れ ${ng}マス（ほかに少ない ${lo}マス）` : wf.length ? `🔴 最後の書込で書けなかったマスがあります（${wf.length}か所）` : lo ?`🟡 売りすぎなし・少ない（売り逃し）${lo}マス` : errs ? '読めない店があります' : st.length ? `⏳ 30分より前の読みがあり、合っているか確かめられていません（${st.length}か所）` : '✅ 全店・全 OTA が配車表と合っています')
+  $('big').innerHTML = (ng ?`🔴 売りすぎの恐れ ${ng}マス（ほかに少ない ${lo}マス）` : wf.length ? `🔴 最後の書込で書けなかったマスがあります（${wf.length}か所）` : lo ?`🟡 売りすぎなし・少ない（売り逃し）${lo}マス` : errs ? '読めない店があります' : st.length ? `⏳ 決まり（60分・RDC・じゃらん・エアトリ90分）より前の読みがあり、合っているか確かめられていません（${st.length}か所）` : '✅ 全店・全 OTA が配車表と合っています')
     + (g.length ? `<div style="font-size:14px;font-weight:600;margin-top:4px">${top}</div>` : '') + stl;
   $('mx').innerHTML = '<tr><th>店</th>' + OTAS.map(o => `<th>${ON[o]}</th>`).join('') + '</tr>' + res.map(r => '<tr><td><b>' + esc(r.s.name) + '</b>' + (r.err ? ` <span class="err">${esc(r.err)}</span>` : '') + '</td>' + OTAS.map(o => {
     if (!r.s.otas.includes(o) || r.err) return '<td><span class="c off">—</span></td>';
