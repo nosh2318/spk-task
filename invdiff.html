@@ -4,6 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>在庫の一致</title>
+<link rel="icon" href="data:,">
 <!-- 11/21 オーナー「常に配車表とどこのOTAのどのクラスが在庫あってないのかを可視化・シンプルに一発で見てわかるもの」。
      開くたび・1分ごとに DB から読む（invctl_dashboard＝配車表から出すべき数とOTAの数／高松は OTA の数を invctl_snap から・invctl_modes＝最後に読んだ時刻）。書き込みはしない -->
 <style>
@@ -90,7 +91,10 @@ async function fetchStore(s) {
   }
   const wr = {}; // 最後の書込（ロボの記録 invctl_robot_state kind=live）
   try { const q = await rpc(DB.hd, 'invctl_robot_state', { p_store: s.id }); if (q.ok) for (const y of await q.json()) if (y.kind === 'live' && y.info) wr[y.ota] = { at: y.at, saved: +y.info.saved || 0, ng: (+y.info.ng_after || 0) + (+y.info.cls_ng || 0) }; } catch {}
-  return { per, bad, read, wr };
+  // 11/29 点検（お客様画面を読む別の見張り）の状態：invctl_chk_board の state と最後に読めた時刻（クラスごと→店×OTAでまとめる）
+  const ck = {};
+  try { const q = await rpc(DB[s.db], 'invctl_chk_board', { p_store: s.id }); if (q.ok) for (const y of await q.json()) { const c = ck[y.site] ||= { st: y.reader, at: null }; if (y.last_read && (!c.at || y.last_read > c.at)) c.at = y.last_read; } } catch {}
+  return { per, bad, read, wr, ck };
 }
 // 同じ 店×OTA×クラス×向き で続いた日をまとめる（1/22〜1/23 OTA 7・正しい 6）
 function group(bad) {
@@ -111,9 +115,19 @@ function group(bad) {
 const STALE = 30 * 60e3, old = (r, o) => !r.read[o] || Date.now() - new Date(r.read[o]).getTime() > STALE;
 const ago = t => t ? `${Math.round((Date.now() - new Date(t).getTime()) / 60e3)}分前` : '';
 const facts = (r, o) => { const w = r.wr[o];
-  return `<span class="t">読 ${r.read[o] ? hm(r.read[o]) + '（' + ago(r.read[o]) + '）' : 'なし'}</span>`
-    + `<span class="t">書 ${w ? hm(w.at) + ' 保存' + w.saved + (w.ng ? ' 失敗' + w.ng : '') : '記録なし'}</span>`
-    + `<span class="t">上限・次の読み・読み後の配車変化：未取得</span>`; };
+  return `<span class="t">ロボの読み ${r.read[o] ? hm(r.read[o]) + '（' + ago(r.read[o]) + '）' : 'なし'}</span>`
+    + `<span class="t">ロボの書き ${w ? hm(w.at) + ' 保存' + w.saved + (w.ng ? ' 失敗' + w.ng : '') : '記録なし'}</span>`
+    + chkLine(r.ck && r.ck[o], true, o); }; // 11/29 Z: 全店60分（Z7: エアトリは先の日180分）
+// 点検：OK＝最後に読めた時刻／読めていない状態が30分以内＝⏳／30分超＝🔴（最後に読めた時刻から数える）
+// 11/29 オーナー決定：高松・BUDDICA は60分以内が目標。30分以内＝読めた／30〜60分＝⏳ 古い（読んだ時刻）／60分超＝🔴（読めていない状態も同じ）
+// 11/29 Z7：エアトリだけ 今日〜3日後は60分・4〜13日後は180分（上限60に3店14日が入らない）。点検の時刻は14日全部を読めた回なので🔴は180分超
+const chkLine = (c, bt, o) => { if (!c) return `<span class="t">点検 記録なし</span>`;
+  if (bt) { const a = c.at ? Date.now() - new Date(c.at).getTime() : Infinity, at = c.at ? hm(c.at) : 'なし';
+    if (c.st === 'OK' && a <= STALE) return `<span class="t">点検 ${at} 読めた</span>`;
+    return `<span class="t">${a > (o === 'ART' ? 6 : 2) * STALE ? '🔴' : '⏳'} 点検 ${c.st === 'OK' ? '古い' : esc(c.st)}（${c.st === 'OK' ? '' : '最後に読めた '}${at}）</span>`; }
+  if (c.st === 'OK') return `<span class="t">点検 ${hm(c.at)} 読めた</span>`;
+  const late = !c.at || Date.now() - new Date(c.at).getTime() > STALE;
+  return `<span class="t">${late ? '🔴' : '⏳'} 点検 ${esc(c.st)}（最後に読めた ${c.at ? hm(c.at) : 'なし'}）</span>`; };
 const rng = set => { const a = [...set].sort((x, y) => x - y); return a.length === 1 ? a[0] : `${a[0]}〜${a[a.length - 1]}`; };
 async function load() {
   // 配車表の数の作り直しの最中に読むと、一瞬だけ大量にずれて見えることがある（11/21 14:22 那覇 A2 で確認）→ ずれがあった店は数秒おいて読み直し、2回とも同じずれの所だけ出す
