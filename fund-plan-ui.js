@@ -73,11 +73,13 @@ function fd(d){return d?(+d.slice(5,7))+'/'+(+d.slice(8,10)):'';}
 function fdl(d){return d?d.replace(/-/g,'/'):'';}
 function vehN(a){return new Set(a.map(i=>i.store+'|'+i.code)).size;}
 // 金額の意味：確定＝実費(act)／概算＝実費が無い分の予算(bud)／未入力＝どちらも0（0円とは別・合計に入らない）
+// メンテナンス・その他は車両在庫調整にも使うため金額不要＝「金額未入力」に数えない（オーナー 2026-11-29）
+function needAmt(i){return i.ty==='sk'||i.ty==='tk'||i.ty==='rp';}
 function agg(a){const td=today(),o={n:0,veh:vehN(a),amt:0,conf:0,nConf:0,est:0,nEst:0,nNo:0,bud:0,act:0,budAct:0,wdK:0,wdN:0,wdPast:0,bk:0};
   a.forEach(i=>{o.n++;o.amt+=i.amt;o.bud+=i.bud;
     if(i.act){o.conf+=i.act;o.nConf++;o.act+=i.act;o.budAct+=i.bud;}
     else if(i.bud){o.est+=i.bud;o.nEst++;if(i.bkari)o.bk++;}
-    else o.nNo++;
+    else if(needAmt(i))o.nNo++;
     if(i.wdS==='kari')o.wdK++;
     if(i.wdS==='none')o.wdN++;
     if(i.wd&&i.wd<td)o.wdPast++;});return o;}
@@ -138,7 +140,7 @@ function renderMon(){
   const T=agg(V);
   h+='<tr class="tot"><td>全期間の合計</td>'+cols.map(c=>{const a=V.filter(c.f),g=agg(a);return '<td><b>'+yen(g.amt)+'</b><small class="mut">'+g.n+'件・'+g.veh+'台</small></td>';}).join('')+'<td><b>'+yen(T.amt)+'</b><small class="mut">'+T.n+'件・'+T.veh+'台</small></td><td>'+yen(T.conf)+'</td><td>'+yen(T.est)+'</td></tr></table>';
   document.getElementById('mon').innerHTML='<h2>月別'+(all?'・店舗別':'・区分別')+' <small>集計の基準＝'+AX[axis]+'。金額を押すと明細</small></h2><div class="paywrap">'+(V.length?h:'<div class="msg">対象なし</div>')+'</div>'+
-    (V.some(i=>!i.amt)?'<div class="note wtxt">金額が未入力の費用があります。表示の金額には入っていません（セルに「金額未入力 N件」と出しています）。</div>':'');
+    (V.some(i=>!i.amt&&needAmt(i))?'<div class="note wtxt">金額が未入力の費用があります。表示の金額には入っていません（セルに「金額未入力 N件」と出しています）。</div>':'');
 }
 function renderDay(){
   const V=vis(),all=storeSel==='all',td=today(),cols=all?STORES.map(s=>({l:ST[s],f:i=>i.store===s})):TYS.map(t=>({l:TY[t].l,f:i=>i.ty===t}));
@@ -202,7 +204,7 @@ function renderVeh(){
   let h='<div class="seg"><button class="'+(vscope==='future'?'on':'')+'" onclick="setVscope(\'future\')">今後の出金分</button><button class="'+(vscope==='all'?'on':'')+'" onclick="setVscope(\'all\')">読み込んだ全期間</button></div>';
   h+=rows.length?rows.map(r=>{const f=r.a[0],k='veh:'+storeSel+':'+r.c,open=OP[k]===true;
     return '<details class="vh" data-k="'+esc(k)+'" '+(open?'open':'')+' ontoggle="setOP(this.dataset.k,this.open)"><summary><span class="nm">'+esc(f.name)+'</span><span class="pl">'+esc(f.plate)+'</span>'+(f.cls?'<span class="stg">'+esc(f.cls)+'</span>':'')+
-      '<span class="mut sm">'+r.g.n+'件</span><span class="am">'+(r.g.n&&r.g.amt?yen(r.g.amt):'<span class="wtxt">金額未入力</span>')+(r.g.nNo&&r.g.amt?'<small class="wtxt">＋未入力'+r.g.nNo+'件</small>':'')+'</span></summary>'+
+      '<span class="mut sm">'+r.g.n+'件</span><span class="am">'+(r.g.n&&r.g.amt?yen(r.g.amt):r.g.nNo?'<span class="wtxt">金額未入力</span>':'<span class="mut">—</span>')+(r.g.nNo&&r.g.amt?'<small class="wtxt">＋未入力'+r.g.nNo+'件</small>':'')+'</span></summary>'+
       r.a.slice().sort((x,y)=>x.start.localeCompare(y.start)).map(itemHTML).join('')+'</details>';}).join(''):'<div class="msg">対象なし</div>';
   const T=agg(V);
   el.innerHTML='<h2>車両ごとの費用明細 <small>'+ST[storeSel]+'・'+rows.length+'台。車を押すと明細、明細を押すと費用の流れと内容</small></h2>'+h+'<div class="note">合計 '+yen(T.amt)+'（'+T.n+'件・'+T.veh+'台）'+(T.nNo?'／金額未入力 '+T.nNo+'件は含まず':'')+'</div>';
@@ -213,7 +215,7 @@ function setVscope(k){vscope=k;renderVeh();}
 function stageOf(i){const td=today();return i.end<td?'実施済み':(i.start<=td?'入庫中':'予定');}
 function summ(i){const t=i.detail||i.cause;return t?esc(t.length>40?t.slice(0,40)+'…':t):'<span class="mut">作業内容 未登録</span>';}
 function itemHTML(it){const k='it:'+it.key,open=OP[k]===true,td=today();
-  const amt=it.amt?yen(it.amt):'<span class="wtxt">金額未入力</span>';
+  const amt=it.amt?yen(it.amt):needAmt(it)?'<span class="wtxt">金額未入力</span>':'<span class="mut">金額なし</span>';
   const flow='<div class="flow"><div class="stp"><small>① 費用発生</small><b>'+fd(it.start)+(it.end&&it.end!==it.start?'〜'+fd(it.end):'')+'</b><small>'+stageOf(it)+'</small></div><span class="ar">→</span>'+
     '<div class="stp'+(it.pay?'':' unk')+'"><small>② 業者への支払（カード）</small><b>'+(it.pay?fdl(it.pay):'未登録')+'</b><small>'+(it.pay?'登録済み':'入庫日 '+fd(it.start)+' で仮計算')+'</small></div><span class="ar">→</span>'+
     '<div class="stp'+(it.wdS==='fix'?'':' unk')+'"><small>③ 口座から出金</small><b>'+(it.wd?fdl(it.wd):'算出不可')+'</b><small>'+(it.wdS==='fix'?'確定（'+fd(it.close)+'締め）':it.wdS==='kari'?'仮算出（'+fd(it.close)+'締め）':'入庫日が未入力')+'</small></div></div>'+
@@ -243,7 +245,7 @@ function curItems(){if(!sel)return null;const p=sel.split('|'),V=vis(),L=axis===
   if(p[0]==='d')return {t:fdl(p[1])+' の口座出金',sub:'この日に口座から出る費用',a:V.filter(i=>i.wd===p[1])};
   if(p[0]==='t')return {t:lab(storeSel)+'　'+TY[p[1]].l+(tscope==='future'?'（今後の出金）':'（全期間）'),sub:'',a:V.filter(i=>i.ty===p[1]&&(tscope==='all'||!isPast(i)))};
   if(p[0]==='f'){const f={future:['今後の出金予定すべて',i=>!isPast(i)],conf:['確定額（実績が入った分）',i=>!isPast(i)&&i.act>0],est:['概算額（実績待ち・予算で見ている分）',i=>!isPast(i)&&!i.act&&i.bud>0],
-      no:['金額が未入力の費用（合計に入っていません）',i=>!isPast(i)&&!i.amt],kari:['出金日が仮の費用（業者への支払日が未登録）',i=>!isPast(i)&&i.wdS==='kari'],none:['出金日を算出できない費用',i=>i.wdS==='none'],
+      no:['金額が未入力の費用（合計に入っていません）',i=>!isPast(i)&&!i.amt&&needAmt(i)],kari:['出金日が仮の費用（業者への支払日が未登録）',i=>!isPast(i)&&i.wdS==='kari'],none:['出金日を算出できない費用',i=>i.wdS==='none'],
       past:['出金日が過ぎた分（支払済みかの記録なし）',isPast],diff:['予算と実績に差額が出ている明細',i=>i.act&&i.act!==i.bud]}[p[1]];return {t:lab(storeSel)+'　'+f[0],sub:'',a:V.filter(f[1])};}
   if(p[0]==='k'){const c=checks();return {t:{gap:'次の車検・点検が未登録の車',noact:'実績が未入力',nobud:'予算が入っていない車検・点検',dup:'重複登録の疑い'}[p[1]],a:c[p[1]],k:p[1]};}
   return null;}
