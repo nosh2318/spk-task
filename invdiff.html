@@ -35,7 +35,7 @@ th{font-size:12px;color:var(--sub);font-weight:600}
 <h1>在庫の一致（配車表 × OTA）</h1>
 <div class="meta" id="meta">読み込み中…</div>
 <div id="big" class="big un">読み込み中…</div>
-<div class="legend">正しい数＝配車表の空き − 安全在庫。🔴 多い＝売りすぎの恐れ／🟡 少ない＝売り逃し／✅ 合っている（数は合っていない「クラス×日」の数）</div>
+<div class="legend">正しい数＝配車表の空き − 安全在庫。🔴 多い＝売りすぎの恐れ／🟡 少ない＝売り逃し／✅ 合っている（数は合っていない「クラス×日」の数）。ずれは出てから10分以内に0が決まり、10分を超えたら🔴</div>
 <div class="card"><table id="mx"></table></div>
 <div class="card"><h2>合っていない所</h2><table class="list" id="ls"></table></div>
 </div>
@@ -87,10 +87,18 @@ async function fetchStore(s) {
     if (!per[o] || (s.id === 'takb' && c0 === 'AA')) continue; // AA はクラスでまとめず1台ずつ
     const c = AAV[c0] ? 'AA ' + AAV[c0] : c0;
     if (v == null || sb == null) { per[o].un++; continue; }
-    if (+v > +sb) { per[o].ng++; bad.push({ s, o, c, dd, v: +v, sb: +sb, k: 'ng' }); }
-    else if (+v < +sb) { per[o].lo++; bad.push({ s, o, c, dd, v: +v, sb: +sb, k: 'lo' }); }
+    if (+v > +sb) { per[o].ng++; bad.push({ s, o, c, c0, dd, v: +v, sb: +sb, k: 'ng' }); }
+    else if (+v < +sb) { per[o].lo++; bad.push({ s, o, c, c0, dd, v: +v, sb: +sb, k: 'lo' }); }
     else per[o].ok++;
   }
+  // 11/30 N22 ずれは出てから10分以内に0（coordinator 決定）。物差しは DB invctl_diff_age の since（ミニの diff_age.py・測りと同じ）。
+  // 高松は配車表が BUDDICA DB のため、ずれたマスを OTA のクラス表記で p_cells に渡す（配車表が変わった時刻は渡せないので、OTA が今の数になった最初の読みから数える＝ミニの物差しより長めに出る）
+  try { const TABR = Object.fromEntries(Object.entries(TABMAP).map(([k, v]) => [v, k]));
+    const oc = (o, c) => o === 'TAB' ? (TABR[c] || (c.startsWith('AA:') ? c.slice(3) : c)) : c;
+    const q = s.db === 'bt' ? (bad.length ? await rpc(DB.hd, 'invctl_diff_age', { p_cells: bad.map(b => ({ store: s.id, ota: b.o, cls: oc(b.o, b.c0), dd: b.dd, qty: b.sb })) }) : null)
+      : await rpc(DB.hd, 'invctl_diff_age', { p_store: s.id });
+    if (q && q.ok) { const m = {}; for (const y of await q.json()) m[y.ota + '|' + y.cls + '|' + y.dd] = y.since;
+      for (const b of bad) b.since = m[b.o + '|' + (s.db === 'bt' ? oc(b.o, b.c0) : b.c0) + '|' + b.dd] || null; } } catch {}
   const wr = {}; // 最後の書込（ロボの記録 invctl_robot_state kind=live）
   try { const q = await rpc(DB.hd, 'invctl_robot_state', { p_store: s.id }); if (q.ok) for (const y of await q.json()) if (y.kind === 'live' && y.info) wr[y.ota] = { at: y.at, saved: +y.info.saved || 0, ng: (+y.info.ng_after || 0) + (+y.info.cls_ng || 0) }; } catch {}
   // 11/29 点検（お客様画面を読む別の見張り）の状態：invctl_chk_board の state と最後に読めた時刻（クラスごと→店×OTAでまとめる）
@@ -106,7 +114,7 @@ function group(bad) {
     xs.sort((a, b) => a.dd < b.dd ? -1 : 1); let cur = null;
     for (const x of xs) {
       const next = cur && new Date(new Date(cur.to + 'T12:00:00Z').getTime() + 86400e3).toISOString().slice(0, 10);
-      if (cur && x.dd === next) { cur.to = x.dd; cur.n++; cur.vs.add(x.v); cur.sbs.add(x.sb); }
+      if (cur && x.dd === next) { cur.to = x.dd; cur.n++; cur.vs.add(x.v); cur.sbs.add(x.sb); if (x.since && (!cur.since || x.since < cur.since)) cur.since = x.since; }
       else { if (cur) out.push(cur); cur = { ...x, from: x.dd, to: x.dd, n: 1, vs: new Set([x.v]), sbs: new Set([x.sb]) }; }
     }
     if (cur) out.push(cur);
@@ -114,7 +122,7 @@ function group(bad) {
   return out.sort((a, b) => (a.k === b.k ? 0 : a.k === 'ng' ? -1 : 1) || (a.from < b.from ? -1 : a.from > b.from ? 1 : 0));
 }
 // 11/29 オーナー：読みが5〜9時間前なのに ✅ と出ていた → 最後の読みが30分より前の 店×OTA は ✅ にせず「古い（何時の読み）」、全体も「合っています」にしない
-const STALE = 30 * 60e3, RST = o => ({ RKT: 120, TAB: 105 }[o] || 60) * 60e3, old = (r, o) => !r.read[o] || Date.now() - new Date(r.read[o]).getTime() > RST(o); // 11/29 Z8：ロボの読みは60分（RDC・じゃらん・エアトリは90分）。上限の中で点検14日を先に取り置くため
+const STALE = 30 * 60e3, DIFF10 = 10 * 60e3, late10 = x => x.since && Date.now() - new Date(x.since).getTime() > DIFF10, RST = o => ({ RKT: 120, TAB: 130 }[o] || 60) * 60e3, old = (r, o) => !r.read[o] || Date.now() - new Date(r.read[o]).getTime() > RST(o); // 11/29 Z8：ロボの読みは60分（RDC・じゃらん・エアトリは90分）。上限の中で点検14日を先に取り置くため
 const ago = t => t ? `${Math.round((Date.now() - new Date(t).getTime()) / 60e3)}分前` : '';
 const facts = (r, o) => { const w = r.wr[o];
   return `<span class="t">ロボの読み ${r.read[o] ? hm(r.read[o]) + '（' + ago(r.read[o]) + '）' : 'なし'}</span>`
@@ -145,16 +153,17 @@ async function load() {
   const g = group(bad);
   const st = []; for (const r of res) if (!r.err) for (const o of r.s.otas) if (old(r, o)) st.push(`${esc(r.s.name)} ${ON[o]}（${r.read[o] ? hm(r.read[o]) + ' の読み' : '読みなし'}）`);
   const wf = []; let nc = 0, nok = 0; for (const r of res) if (!r.err) for (const o of r.s.otas) { nc++; if (r.wr[o]?.ng) wf.push(`${esc(r.s.name)} ${ON[o]} ${r.wr[o].ng}`); else if (!old(r, o) && r.per[o]?.ok && !r.per[o].ng && !r.per[o].lo) nok++; }
-  const cnt = `<div style="font-size:14px;font-weight:600;margin-top:4px">店×OTA ${nc}か所：✅ 60分（楽天120分・たびらい90分）以内の読みで一致 ${nok}／⏳ 古い・読みなし ${st.length}／🔴 書けなかった ${wf.length}${wf.length ? '（' + wf.join('・') + '）' : ''}</div>`;
+  const cnt = `<div style="font-size:14px;font-weight:600;margin-top:4px">店×OTA ${nc}か所：✅ 60分（楽天120分・たびらい130分）以内の読みで一致 ${nok}／⏳ 古い・読みなし ${st.length}／🔴 書けなかった ${wf.length}${wf.length ? '（' + wf.join('・') + '）' : ''}</div>`;
   const stl = cnt + (st.length ?`<div style="font-size:14px;font-weight:600;margin-top:4px">⏳ 古い読み ${st.length}か所：${st.join('・')}</div>` : '');
   // 11/23 オーナー「価格と同じで どこがズレてるのか を表示してほしい・確認が面倒・いつ どのクラス など」：マスの下と一番上に クラス・日付・OTAの数→正しい数 を出す
-  const when = x => `${esc(x.c)} ${x.from === x.to ? md(x.from) : md(x.from) + '〜' + md(x.to)} ${rng(x.vs)}→${rng(x.sbs)}`;
+  const when = x => `${esc(x.c)} ${x.from === x.to ? md(x.from) : md(x.from) + '〜' + md(x.to)} ${rng(x.vs)}→${rng(x.sbs)}${x.since ? `（${late10(x) ? '🔴 ' : ''}${ago(x.since).replace('前', '')}）` : ''}`;
+  const n10 = g.filter(late10).reduce((a, x) => a + x.n, 0);
   const where = (sid, o) => { const L = g.filter(x => x.s.id === sid && x.o === o); if (!L.length) return '';
     return L.slice(0, 4).map(x => `<span class="w ${x.k}">${when(x)}</span>`).join('') + (L.length > 4 ? `<span class="w ${L[4].k}">ほか ${L.length - 4}件（下の一覧）</span>` : ''); };
   const so = [...new Set(g.map(x => x.s.id + '|' + x.o))];
   const top = so.slice(0, 3).map(k => { const L = g.filter(x => x.s.id + '|' + x.o === k); return `${esc(L[0].s.name)} ${ON[L[0].o]}：${L.slice(0, 3).map(when).join('・')}${L.length > 3 ? ` ほか${L.length - 3}件` : ''}`; }).join('／') + (so.length > 3 ? `／ほか ${so.length - 3}か所` : '');
-  $('big').className = 'big ' + (ng || wf.length ? 'ng' : lo ? 'lo' : errs || st.length ? 'un' : 'ok');
-  $('big').innerHTML = (ng ?`🔴 売りすぎの恐れ ${ng}マス（ほかに少ない ${lo}マス）` : wf.length ? `🔴 最後の書込で書けなかったマスがあります（${wf.length}か所）` : lo ?`🟡 売りすぎなし・少ない（売り逃し）${lo}マス` : errs ? '読めない店があります' : st.length ? `⏳ 決まり（60分・RDC・じゃらん・エアトリ90分）より前の読みがあり、合っているか確かめられていません（${st.length}か所）` : '✅ 全店・全 OTA が配車表と合っています')
+  $('big').className = 'big ' + (n10 || ng || wf.length ? 'ng' : lo ? 'lo' : errs || st.length ? 'un' : 'ok');
+  $('big').innerHTML = (n10 ? `🔴 出てから10分を超えたずれ ${n10}マス／` : '') + (ng ?`🔴 売りすぎの恐れ ${ng}マス（ほかに少ない ${lo}マス）` : wf.length ? `🔴 最後の書込で書けなかったマスがあります（${wf.length}か所）` : lo ?`🟡 売りすぎなし・少ない（売り逃し）${lo}マス` : errs ? '読めない店があります' : st.length ? `⏳ 決まり（60分・RDC・じゃらん・エアトリ90分）より前の読みがあり、合っているか確かめられていません（${st.length}か所）` : '✅ 全店・全 OTA が配車表と合っています')
     + (g.length ? `<div style="font-size:14px;font-weight:600;margin-top:4px">${top}</div>` : '') + stl;
   $('mx').innerHTML = '<tr><th>店</th>' + OTAS.map(o => `<th>${ON[o]}</th>`).join('') + '</tr>' + res.map(r => '<tr><td><b>' + esc(r.s.name) + '</b>' + (r.err ? ` <span class="err">${esc(r.err)}</span>` : '') + '</td>' + OTAS.map(o => {
     if (!r.s.otas.includes(o) || r.err) return '<td><span class="c off">—</span></td>';
@@ -166,8 +175,8 @@ async function load() {
     if (old(r, o)) return `<td><span class="c un">⏳ 古い</span>${t}</td>`;
     return `<td><span class="c ok">✅</span>${t}</td>`;
   }).join('') + '</tr>').join('');
-  $('ls').innerHTML = g.length ? '<tr><th>店・OTA</th><th>クラス</th><th>日付</th><th>OTA の数 → 正しい数</th></tr>' + g.map(x =>
-    `<tr><td>${esc(x.s.name)}・${ON[x.o]}</td><td><b>${esc(x.c)}</b></td><td>${x.from === x.to ? md(x.from) : md(x.from) + '〜' + md(x.to)}（${x.n}日）</td><td><span class="tag ${x.k}">${x.k === 'ng' ? '🔴 多い' : '🟡 少ない'}</span>　${rng(x.vs)} → ${rng(x.sbs)}</td></tr>`).join('')
+  $('ls').innerHTML = g.length ? '<tr><th>店・OTA</th><th>クラス</th><th>日付</th><th>OTA の数 → 正しい数</th><th>出てから（10分で外れ）</th></tr>' + g.map(x =>
+    `<tr><td>${esc(x.s.name)}・${ON[x.o]}</td><td><b>${esc(x.c)}</b></td><td>${x.from === x.to ? md(x.from) : md(x.from) + '〜' + md(x.to)}（${x.n}日）</td><td><span class="tag ${x.k}">${x.k === 'ng' ? '🔴 多い' : '🟡 少ない'}</span>　${rng(x.vs)} → ${rng(x.sbs)}</td><td>${x.since ? (late10(x) ? '🔴 ' : '⏳ ') + ago(x.since).replace('前', '') : '—'}</td></tr>`).join('')
     : '<tr><td>ありません</td></tr>';
   $('meta').textContent = `${hm(Date.now())} 時点（1分ごとに自動で読み直し）`;
 }
