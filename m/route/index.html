@@ -56,12 +56,6 @@ footer{font-size:11px;color:#6b7280;padding:6px 4px 30px;line-height:1.6}
 <body>
 <header>デリバリー経路<small>バス・市電（試作）</small></header>
 <main>
-<div class="box" id="rsvbox">
-  <label>予約から選ぶ（スタッフログイン）</label>
-  <div id="rsvlogin" style="display:none"><input id="rsvu" type="text" placeholder="スタッフID" autocomplete="username"><input id="rsvp" type="password" placeholder="パスワード" autocomplete="current-password"><button class="sw" id="rsvgo" type="button">ログインして予約を読む</button></div>
-  <div id="rsvlist"></div>
-  <div class="note">目的地は予約の場所名を地図で検索します（場所名によっては見つからない／別の場所になることがあります。下に出る場所を必ず確認してください）。帰りの出発時刻は予約時刻＋15分（仮値）です。</div>
-</div>
 <div class="box">
   <label for="o">出発地</label>
   <input id="o" type="text" value="両拠点（バイヤード・ビッグスロット）" autocomplete="off">
@@ -95,7 +89,6 @@ footer{font-size:11px;color:#6b7280;padding:6px 4px 30px;line-height:1.6}
 </footer>
 </main>
 
-<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/dist/umd/supabase.min.js"></script>
 <script>
 /*CORE-BEGIN*/
 const WALK_MPM=80, DETOUR=1.25, MAXWALK_M=1000, XFER_M=250, XFER_BUF=2, MAXACC=24;
@@ -404,40 +397,6 @@ async function go(startAt){
   }catch(e){$('msg').innerHTML='<div class="warn">エラー：'+esc(e.message)+'</div>';}
   finally{$('go').disabled=false;}
 }
-/* ---- 予約連動（読み取りのみ。書込なし） ---- */
-const SBURL='https://ckrxttbnawkclshczsia.supabase.co',SBKEY='eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImNrcnh0dGJuYXdrY2xzaGN6c2lhIiwicm9sZSI6ImFub24iLCJpYXQiOjE3NzE4Nzg1NTAsImV4cCI6MjA4NzQ1NDU1MH0.kDC_UDVWvcrS97wzqQ3NXP79ewjgYwF4vSFdV7y06S8';
-let sbc=null;
-function sbInit(){if(sbc||!window.supabase)return sbc;sbc=window.supabase.createClient(SBURL,SBKEY,{auth:{persistSession:true,autoRefreshToken:true}});return sbc;}
-function addMin(hhmm,n){const [h,m]=hhmm.split(':').map(Number);const t=(h*60+m+n+1440)%1440;return pad(Math.floor(t/60))+':'+pad(t%60);}
-async function rsvLoad(){
-  const box=$('rsvlist');const c=sbInit();if(!c){box.textContent='読み込み部品が使えません（通信を確認してください）';return;}
-  const {data:ses}=await c.auth.getSession();
-  if(!ses.session){$('rsvlogin').style.display='';box.textContent='ログインすると、その日のお届け・回収の予約が出ます。';return;}
-  $('rsvlogin').style.display='none';box.textContent='読み込み中…';
-  const d=$('date').value;
-  const sel='id,name,status,lend_date,return_date,visit_type,return_type,del_time,del_place,col_time,col_place';
-  const [a,b]=await Promise.all([
-    c.from('reservations').select(sel).eq('lend_date',d).eq('visit_type','DEL').order('del_time').limit(500),
-    c.from('reservations').select(sel).eq('return_date',d).eq('return_type','COL').order('col_time').limit(500)]);
-  if(a.error||b.error){box.textContent='予約を読めませんでした：'+esc((a.error||b.error).message);return;}
-  const bad=s=>/キャンセル|cancel/i.test(s||'');
-  const rows=[];
-  a.data.filter(r=>!bad(r.status)&&r.del_place).forEach(r=>rows.push({k:'お届け',t:(r.del_time||'').slice(0,5),pl:r.del_place,r}));
-  b.data.filter(r=>!bad(r.status)&&r.col_place).forEach(r=>rows.push({k:'回収',t:(r.col_time||'').slice(0,5),pl:r.col_place,r}));
-  rows.sort((x,y)=>x.t<y.t?-1:1);
-  if(!rows.length){box.textContent=d+' のお届け・回収の予約はありません。';return;}
-  box.innerHTML='<div class="note">'+d+' の予約（'+rows.length+'件）。タップで目的地と時刻が入ります。</div>'+rows.map((x,i)=>'<div style="border-top:1px solid #e5e7eb;padding:6px 0"><b>'+x.k+' '+(x.t||'時刻未設定')+'</b>　'+esc(x.pl)+'<div class="mini">'+esc(x.r.name||'')+'（'+esc(x.r.id)+'）</div><button class="sw" data-i="'+i+'" data-w="go" type="button">行き（拠点→ここ）</button> <button class="sw" data-i="'+i+'" data-w="back" type="button">帰り（ここ→拠点）</button></div>').join('');
-  box.querySelectorAll('button').forEach(bt=>bt.onclick=async()=>{
-    const x=rows[+bt.dataset.i];if(!x.t){$('msg').innerHTML='<div class="warn">この予約は時刻が未設定です。時刻を手で入れてください。</div>';}
-    if(bt.dataset.w==='go'){$('o').value=BOTH;$('d').value=x.pl;document.querySelector('input[name=mode][value=arr]').checked=true;if(x.t)$('time').value=x.t;}
-    else{$('o').value=x.pl;$('d').value=BOTH;document.querySelector('input[name=mode][value=dep]').checked=true;if(x.t)$('time').value=addMin(x.t,15);}
-    await Promise.all([resolveBox('o'),resolveBox('d')]);
-    document.getElementById('rsvbox').nextElementSibling.scrollIntoView({behavior:'smooth'});
-  });
-}
-$('rsvgo').onclick=async()=>{const c=sbInit();const u=$('rsvu').value.trim();const {error}=await c.auth.signInWithPassword({email:(u.indexOf('@')>=0?u:u.toLowerCase()+'@spk.hdm'),password:$('rsvp').value});$('rsvp').value='';if(error){$('rsvlist').textContent='ログインできませんでした';return;}rsvLoad();};
-$('date').addEventListener('change',()=>{if(sbc)rsvLoad();});
-window.addEventListener('load',()=>{try{rsvLoad();}catch(e){}});
 $('go').onclick=()=>go();
 if(typeof document!=='undefined'&&!window.__NOINIT)init();
 </script>
