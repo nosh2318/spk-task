@@ -22433,6 +22433,64 @@ function optChkAsk(t,warn){const rid=t&&t.reservationId;if(!rid)return false;con
   return true;}
 /* ★2026-11-13 オーナー指示「オプション確認を押さないと出発を押せないように」（オプションなしの予約も同じ）。出発済み（再送）は止めない */
 function optChkGate(t){if(!t||!t.reservationId||!optChkList(t.opts).length||optChkDone(t.reservationId)||hsaDoneOf(t.reservationId,"depart"))return true;alert("⚠️ 先に「①オプション確認」を押してください\n（チャイルドシートなどを積んだか確認してから出発します）");return false;}
+function KitacaAdminBar(){
+  const [st,setSt]=useState(null),[open,setOpen]=useState(false),[form,setForm]=useState(null),[busy,setBusy]=useState(false),[err,setErr]=useState("");
+  const load=useCallback(async()=>{try{if(!sb)return;const r=await sb.rpc("spk_kitaca_admin_state");if(r.error||!r.data||!r.data.ok){setSt({fail:true});return;}setSt(r.data);}catch(e){setSt({fail:true});}},[]);
+  useEffect(()=>{load();},[load]);
+  const KL={use:"使用",charge:"チャージ",adjust:"補正"};
+  const yen=n=>"¥"+Number(n).toLocaleString();
+  const save=async()=>{
+    const f=form;const amt=parseInt(String(f.amt).replace(/[^0-9]/g,""),10);
+    if(isNaN(amt)){setErr("金額を入れてください");return;}
+    const cc=((st.cards||[]).find(c=>c.card===f.card)||{}).balance;const cur=(cc!==null&&cc!==undefined)?"（記録上の残高 "+yen(cc)+" → "+yen(Number(cc)+amt)+"）":"";const msg=f.kind==="charge"?"カード"+f.card+" に "+yen(amt)+" をチャージ（加算）します"+cur+"。券売機の残高と違う時は「残高を直す」を使ってください。よろしいですか？":"カード"+f.card+" の残高を "+yen(amt)+" に直します（実残高に合わせる）。よろしいですか？";
+    if(!window.confirm(msg))return;
+    setBusy(true);setErr("");
+    try{
+      let by="";try{const{data:{session}}=await sb.auth.getSession();by=((session&&session.user&&session.user.email)||"").split("@")[0];}catch(e){}
+      const r=await sb.rpc("spk_kitaca_admin_record",{p_card:f.card,p_kind:f.kind,p_amount:amt,p_memo:f.memo||"",p_by:by});
+      if(r.error||!r.data||!r.data.ok){setErr(r.data&&r.data.error==="no_base"?"元の残高が無いので「残高を直す」で入れてください":r.data&&r.data.error==="over_limit"?"上限（5万円）を超えます":"保存できませんでした");}
+      else{setSt(r.data);setForm(null);}
+    }catch(e){setErr("保存できませんでした");}
+    setBusy(false);
+  };
+  const box={width:"100%",flexBasis:"100%",background:"#fff",border:"1px solid #cbd5e1",borderRadius:12,padding:"8px 12px",fontSize:12,color:"#0f172a",textAlign:"left"};
+  if(!st)return null;
+  if(st.fail)return <div style={{...box,color:"#b91c1c",fontWeight:700}}>💳 Kitaca残高を読めませんでした（画面を開き直してください）</div>;
+  return <div style={box}>
+    <div style={{display:"flex",gap:8,alignItems:"stretch",flexWrap:"wrap"}}>
+      {(st.cards||[]).map(c=>{const has=c.balance!==null&&c.balance!==undefined;return <div key={c.card} style={{flex:1,minWidth:130,border:"1px solid "+(has&&c.low?"#dc2626":"#d1d5db"),background:has&&c.low?"#fef2f2":"#fff",borderRadius:10,padding:"4px 8px"}}>
+        <div>💳 {c.card}　{has?<b style={{fontSize:15}}>{yen(c.balance)}</b>:<b style={{color:"#b91c1c"}}>未入力</b>}{has&&c.low&&<span style={{color:"#b91c1c",fontWeight:800,marginLeft:6}}>チャージ要</span>}</div>
+        {has&&<div style={{fontSize:10,color:"#64748b"}}>{c.at}・{String(c.by||"").replace(/\s*さん\s*$/,"")}</div>}
+      </div>;})}
+      <div style={{display:"flex",flexDirection:"column",gap:4,justifyContent:"center"}}>
+        <button onClick={()=>{setErr("");setForm({card:"A",kind:"charge",amt:"",memo:""});}} style={{padding:"6px 10px",borderRadius:8,border:"1px solid #1e7b4f",background:"#e3f3ea",color:"#14532d",fontWeight:800,fontSize:12,cursor:"pointer"}}>＋ チャージ / 残高を直す</button>
+        <button onClick={()=>setOpen(o=>!o)} style={{padding:"4px 10px",borderRadius:8,border:"1px solid #cbd5e1",background:"#f8fafc",color:"#334155",fontWeight:700,fontSize:11,cursor:"pointer"}}>{open?"履歴を閉じる ▲":"履歴 ▼"}</button>
+      </div>
+    </div>
+    {form&&<div style={{marginTop:8,padding:8,border:"1px solid #cbd5e1",borderRadius:10,background:"#f8fafc"}}>
+      <div style={{display:"flex",gap:6,flexWrap:"wrap",marginBottom:6}}>
+        {["A","B"].map(k=><button key={k} onClick={()=>setForm({...form,card:k})} style={{padding:"6px 14px",borderRadius:8,border:"2px solid "+(form.card===k?"#1e40af":"#cbd5e1"),background:form.card===k?"#dbeafe":"#fff",fontWeight:800,cursor:"pointer"}}>カード{k}</button>)}
+        {[["charge","チャージ（＋金額）"],["adjust","残高を直す"]].map(([k,l])=><button key={k} onClick={()=>setForm({...form,kind:k})} style={{padding:"6px 12px",borderRadius:8,border:"2px solid "+(form.kind===k?"#1e7b4f":"#cbd5e1"),background:form.kind===k?"#e3f3ea":"#fff",fontWeight:800,cursor:"pointer"}}>{l}</button>)}
+      </div>
+      <div style={{display:"flex",gap:6,flexWrap:"wrap",alignItems:"center"}}>
+        <input inputMode="numeric" placeholder={form.kind==="charge"?"チャージ額（円）":"実際の残高（円）"} value={form.amt} onChange={e=>setForm({...form,amt:e.target.value})} style={{width:150,padding:"6px 8px",borderRadius:8,border:"1px solid #94a3b8",fontSize:14}}/>
+        <input placeholder="メモ（任意）" value={form.memo} maxLength={60} onChange={e=>setForm({...form,memo:e.target.value})} style={{flex:1,minWidth:120,padding:"6px 8px",borderRadius:8,border:"1px solid #94a3b8",fontSize:13}}/>
+        <button disabled={busy} onClick={save} style={{padding:"6px 14px",borderRadius:8,border:"none",background:"#1e40af",color:"#fff",fontWeight:800,cursor:"pointer"}}>{busy?"保存中…":"保存"}</button>
+        <button onClick={()=>setForm(null)} style={{padding:"6px 10px",borderRadius:8,border:"1px solid #cbd5e1",background:"#fff",cursor:"pointer"}}>やめる</button>
+      </div>
+      {err&&<div style={{color:"#b91c1c",fontWeight:700,marginTop:4}}>{err}</div>}
+    </div>}
+    {open&&<div style={{marginTop:8,maxHeight:220,overflowY:"auto"}}>
+      {(st.history||[]).length===0&&<div style={{color:"#64748b"}}>履歴なし</div>}
+      {(st.history||[]).map((h,i)=><div key={i} style={{display:"flex",gap:8,padding:"3px 0",borderBottom:"1px solid #e2e8f0",flexWrap:"wrap"}}>
+        <span style={{width:84,color:"#64748b"}}>{h.at}</span><b style={{width:18}}>{h.card}</b>
+        <span style={{width:52,fontWeight:700,color:h.kind==="charge"?"#15803d":h.kind==="adjust"?"#b45309":"#334155"}}>{KL[h.kind]||h.kind}</span>
+        <span>{yen(h.balance)}{h.delta!==null&&h.delta!==undefined&&h.kind!=="use"?"（"+(h.delta>=0?"+":"")+Number(h.delta).toLocaleString()+"）":""}</span>
+        <span style={{color:"#64748b"}}>{String(h.by||"").replace(/\s*さん\s*$/,"")}{h.plan&&h.kind==="use"?"・"+h.plan:""}{h.memo?"・"+h.memo:""}</span>
+      </div>)}
+    </div>}
+  </div>;
+}
 function OptChkBtn({t,n,isNext}){
   const[,setTick]=React.useState(0);
   React.useEffect(()=>{const f=()=>setTick(x=>x+1);window.addEventListener("actionDoneUpdate",f);return()=>window.removeEventListener("actionDoneUpdate",f);},[]);
@@ -25386,6 +25444,7 @@ function App(){
                       {_on.map((s,i)=><span key={i} style={{fontSize:11,fontWeight:700,padding:"3px 9px",borderRadius:8,background:"rgba(255,255,255,.7)",color:"#78350f",whiteSpace:"nowrap"}}>{s.name}{(s.start||s.end)?<span style={{fontSize:9,marginLeft:5,opacity:.75,fontWeight:600}}>{(s.start||"")+(s.end?"〜"+s.end:"")}</span>:null}</span>)}
                     </div>;
                   })()}
+                  <KitacaAdminBar/>
                 </div>
               </div>
               {/* 協議中アラート */}
@@ -26626,7 +26685,7 @@ function VehicleRankingTab({vehicles,data,fleet,store}){
     </details>
   </div>;
 }
-const APP_VERSION="v4.7.760";
+const APP_VERSION="v4.7.761";
 // ★ 2026-05-11: APP起動時にDBへ現在バージョンを記録（GAS監視→Slack通知用）
 setTimeout(async function(){
   try{
