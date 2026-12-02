@@ -191,7 +191,7 @@ header{padding-top:calc(13px + env(safe-area-inset-top,0px))!important;padding-l
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Noto+Sans+JP:wght@400;500;700&display=swap">
 </head>
 <body>
-<header><button type="button" id="back" style="display:none">← 戻る</button><span class="logo">🚌</span>デリバリー経路<small>版12/02-K12</small></header>
+<header><button type="button" id="back" style="display:none">← 戻る</button><span class="logo">🚌</span>デリバリー経路<small>版12/02-K13</small></header>
 <div id="kitband"></div>
 <main>
 <div class="w">
@@ -279,6 +279,8 @@ const JRBUS=[
   ['系統58 北5条線',T('7:44','8:21','8:56','9:46','10:46','11:46','12:51','13:46','14:46','15:46','16:46','17:26','17:46','18:36','18:51','19:31','19:46','20:26','20:46','21:26','22:26'),T('7:45','8:45').concat(H(9,20,46),T('21:26')),[[],T('7:45','21:26')]]
  ]}
 ];
+const CNEW=[{r:'西５１',h:'北２４条駅前',wk:[443,478,533,588,648,708,768,821,888,948,1008,1064,1123,1183],hd:[[528,'a'],[605],[652],[712],[772],[832],[892],[952],[1012],[1072,'a'],[1132,'b'],[1186,'b']]},
+ {r:'西７１',h:'新川営業所',wk:[435,500,575,618,678,738,798,858,918,978,1018,1058,1119,1163],hd:[[516,'a'],[577,'a'],[622,'a'],[682,'a'],[742,'a'],[802,'a'],[862,'a'],[922,'a'],[982,'a'],[1078,'a']]}];
 function buildModel(bus,tram,rail){
   const M={bus,tram,stops:[],pats:[],byStop:[],hol:new Set(),
     agNames:bus.ag.concat(['札幌市電','地下鉄','JR','JR北海道バス']),zm:[]};
@@ -312,6 +314,11 @@ function buildModel(bus,tram,rail){
       [[all,1],[un,2]].forEach(([arr,jrb])=>{if(!arr.length)return;
         M.pats.push({ag:bus.ag.length+3,name:l[0]+(jrb===2?'（要確認）':''),h:B.from?(B.addStop?'北5条西15丁目':B.stop===559?'北5条西10丁目':'北5条西13丁目'):M.stops[base.s[j]].n.replace(/（.*$/,''),s:base.s.slice(k,j+1),o:base.o.slice(k,j+1).map(x=>x-base.o[k]),
           pu:new Set(base.s.slice(k,j+1).map((x,i)=>i>0?i:-1).filter(i=>i>0)),dr:new Set(base.s.slice(k,j+1).map((x,i,ar)=>i<ar.length-1?i:-1).filter(i=>i>=0)),t:arr.map(m=>[1000+hd,m-lead]),tram:false,est:true,jrb}); /* JRバスは時刻表のある停留所(始発側と終点側)だけ。途中で乗り降りしない＝推定時刻を出さない(nosh 12/02「指定してないとこは不用」) */});});});});
+  /* 12/11冬ダイヤ改正：北5条西10丁目(559)の中央バス西51・西71。公式「北海道中央バス時刻表(3681-10)2026/12/11改正」PDFの時刻（写真の読取とも全件一致を確認）。札幌駅前発は10丁目の時刻から旧ダイヤの所要で逆算。[曜日区分(1000=平日/1001=土日祝),発車分,運休印a=1/1・b=12/31〜1/3] */
+  CNEW.forEach(C=>{let bs=null;for(const q of M.pats){if(q.tram||q.rail||q.jrb||q.cn)continue;if(q.s.indexOf(559)<1)continue;if(q.name.indexOf(C.r)!==0||q.h!==C.h)continue;if(!bs||q.s.length>bs.s.length)bs=q;}
+    if(!bs)return;const k=bs.s.indexOf(559);
+    const t=C.wk.map(m=>[1000,m-bs.o[k]]).concat(C.hd.map(([m,x])=>x?[1001,m-bs.o[k],x]:[1001,m-bs.o[k]]));
+    M.pats.push({ag:bs.ag,name:bs.name,h:bs.h,s:bs.s.slice(0,k+1),o:bs.o.slice(0,k+1),pu:new Set(bs.s.slice(0,k+1).map((x,i)=>i>0?i:-1).filter(i=>i>0)),dr:new Set(bs.s.slice(0,k).map((x,i)=>i)),t,tram:false,cn:true});});
   if(rail){const rb=M.stops.length;
     rail.stops.forEach(s=>M.stops.push({n:s[0],la:s[1],lo:s[2],ag:bus.ag.length+1,z:-1,pf:'',tram:false,rail:true}));
     const RC={N:'#16a34a',T:'#ea580c',H:'#0284c7',JH:'#15803d',JC:'#15803d',JG:'#15803d'};
@@ -344,9 +351,10 @@ function dateInfo(M,iso,dia){ // iso: YYYY-MM-DD
 function mkCtx(M,di){
   const late=di.ds>='20261211'; /* 12/11以降：中央バスの冬ダイヤ改正。GTFSは改正前(2026-11-01版)のため、10丁目(559)では中央バスを降車候補にしない */
   window.LATE1211=late;
+  const mmdd=di.ds.slice(4);
   const act=M.bus.svc.map(s=>{let on=di.ds>=s.s&&di.ds<=s.e&&s.d[di.dow]===1;if(!di.man)for(const [d,t] of s.x)if(d===di.ds)on=(t===1);return on;});
   const cache=new Array(M.pats.length);
-  return {di,late,starts(pi){let c=cache[pi];if(c)return c;const p=M.pats[pi];c=[];for(const [sv,t] of p.t){const ok=sv>=1000?((sv-1000)===(di.isHol?1:0)):act[sv];if(ok)c.push(t);}c.sort((a,b)=>a-b);return cache[pi]=c;}};
+  return {di,late,starts(pi){let c=cache[pi];if(c)return c;const p=M.pats[pi];c=[];if(p.cn&&!late)return cache[pi]=[];for(const [sv,t,xx] of p.t){if(xx&&((xx==='a'&&mmdd==='0101')||(xx==='b'&&(mmdd==='1231'||mmdd<='0103'))))continue;const ok=sv>=1000?((sv-1000)===(di.isHol?1:0)):act[sv];if(ok)c.push(t);}c.sort((a,b)=>a-b);return cache[pi]=c;}};
 }
 function capOf(pt){return (pt.src||'').indexOf('GPS')===0?MAXWALK_M:BASEWALK_M;}
 function nearStops(M,pt,maxm){
@@ -389,7 +397,7 @@ function searchOnce(M,ctx,O,D,tStart,sink,ext){
   const egm=new Map(egr.map(([i,m])=>[i,m]));
   // 各パターンで「降りられる位置」だけ先に拾う
   const egPos=new Map();
-  for(const [s] of egr)for(const [pi,pos] of M.byStop[s]){if(!M.pats[pi].dr.has(pos)&&!(ctx.late&&!M.pats[pi].jrb&&s===559)){let l=egPos.get(pi);if(!l)egPos.set(pi,l=[]);l.push(pos);}}
+  for(const [s] of egr)for(const [pi,pos] of M.byStop[s]){if(!M.pats[pi].dr.has(pos)&&!(ctx.late&&!M.pats[pi].jrb&&!M.pats[pi].cn&&s===559)){let l=egPos.get(pi);if(!l)egPos.set(pi,l=[]);l.push(pos);}}
   for(const [a,am] of acc){
     const w0=wmx(O,a,am),ready=tStart+w0;
     // 1回乗車
@@ -397,7 +405,7 @@ function searchOnce(M,ctx,O,D,tStart,sink,ext){
     for(const [pi,pos] of M.byStop[a]){
       const p=M.pats[pi];if(p.pu.has(pos)||pos>=p.s.length-1)continue;
       const st=ctx.starts(pi);const k=firstTrip(st,p.o[pos],ready);if(k<0)continue;const start=st[k];
-      for(let j=pos+1;j<p.s.length;j++){if(p.dr.has(j)||(ctx.late&&!p.jrb&&p.s[j]===559))continue;const arr=start+p.o[j];const sj=p.s[j];
+      for(let j=pos+1;j<p.s.length;j++){if(p.dr.has(j)||(ctx.late&&!p.jrb&&!p.cn&&p.s[j]===559))continue;const arr=start+p.o[j];const sj=p.s[j];
         const cur=best1.get(sj);if(!cur||arr<cur.arr)best1.set(sj,{arr,leg:{pi,i:pos,j,start}});
         const em=egm.get(sj);
         if(em!==undefined&&!mid){if(X&&am<=capOf(O)&&em<=capOf(D))continue;add(sink,M,{o:O,d:D,a,w0,legs:[{pi,i:pos,j,start}],xw:[],b:sj,w1:wmx(D,sj,em),ext:X});}}
@@ -714,7 +722,7 @@ function updDia(){if(!M)return;const di=dateInfo(M,$('date').value,'auto');const
   t+='（祝日は北海道中央バスのデータから推定。年末年始の市電ダイヤは要確認）';
   const ds=di.ds,fe=M.bus.feed;let w='';for(const k in fe){if(ds<fe[k].start||ds>fe[k].end)w='この日付はバスデータの有効期間（'+fe[k].start+'〜'+fe[k].end+'）の外です。';}
   if(ds<'20261201')w+='市電は12/1改正後の時刻表のため、この日付は対象外（不正確）です。';
-  if(ds>='20261211')w+='12/11以降：中央バスの12/11新ダイヤ・JR北海道バスの改正は反映されていない可能性があります（要確認）。';
+  if(ds>='20261211')w+='12/11以降：北5条西10丁目の中央バス（西51・西71）は12/11改正の公式時刻表を反映済み。それ以外の中央バスの12/11改正と、JR北海道バスの改正は反映されていない可能性があります（要確認）。';
   $('diainfo').textContent=t;$('diainfo').nextElementSibling;
   let el=document.getElementById('wdate');if(w){if(!el){el=document.createElement('div');el.id='wdate';el.className='warn';$('diainfo').after(el);}el.textContent=w;}else if(el)el.remove();}
 $('date').onchange=$('dia').onchange=updDia;
@@ -886,7 +894,7 @@ async function go(startAt){
       const bkOf=(j)=>{let w=walkOf(j);const r=rideOf(j);let wt=durOf(j)-w-r;if(wt<0){w+=wt;wt=0;}
         const vi=[];j.legs.forEach(g=>{const k=KI[KIND(M.pats[g.pi])][0];if(!vi.includes(k))vi.push(k);});
         return '🚶<b>'+w+'分</b>'+(j.legs.length?'　'+vi.join('')+'<b>'+r+'分</b>':'')+(wt>0?'　🕓<b>'+wt+'分</b>':'');};
-      const lateNote=(j)=>(window.LATE1211&&j.b===559)?'<div class="far">⚠ 12/11以降は中央バス(西51・西71)の冬ダイヤが未確認のため、北5条西10丁目では中央バスを出していません</div>':'';
+      const lateNote=(j)=>j.legs.some(g=>M.pats[g.pi].cn)?'<div class="far">🚌 12/11改正後の中央バス(西51・西71)：北5条西10丁目の時刻は公式の改正時刻表どおり。札幌駅前の発車は、その時刻から逆算した目安です</div>':'';
       const jrNote0=(j)=>j.legs.some(g=>M.pats[g.pi].jrb)?'<div class="far">🚌 JR北海道バスの時刻は<b>写真から・要確認</b>（現地ポール掲示2026/04/01改正版・12/11改正前の可能性）／運賃は<b>目安</b>（札幌市内の1区240円・2区270円の範囲で見積もり）</div>':'';
       const jrNote=(j)=>jrNote0(j)+lateNote(j);
       const useBtn=(c)=>(TID&&ktok()&&baseSel)?'<button class="use" data-pl="'+esc(c.lb.join('・'))+'">✅ この案を使った</button>':'';
