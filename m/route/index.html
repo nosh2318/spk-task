@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="robots" content="noindex">
-<title>デリバリー経路（バス・市電・地下鉄・JR・自転車）</title>
+<title>デリバリー経路（バス・市電・地下鉄・JR）</title>
 <style>
 *{box-sizing:border-box}
 body{margin:0;font:15px/1.5 -apple-system,"Hiragino Sans","Noto Sans JP",sans-serif;background:#f3f4f6;color:#1f2937}
@@ -124,10 +124,12 @@ button.go{margin-top:0;height:56px;padding:0;border-radius:12px;font-size:18px;f
 .big{font-size:26px;font-weight:700;font-variant-numeric:tabular-nums}
 .ok .bar{display:flex;height:12px;border-radius:6px;overflow:hidden;gap:2px;margin-top:4px}.ok .bar i{display:block}
 .alt{font-size:14px;display:flex;justify-content:space-between;gap:8px;border-top:1px solid var(--line);padding-top:8px;margin-top:4px;font-variant-numeric:tabular-nums}
+.steps{list-style:none;margin:10px 0 2px;padding:0}.steps li{display:flex;gap:8px;align-items:flex-start;font-size:17px;line-height:1.5;padding:7px 0;border-top:1px solid #bbf7d0}.steps li:first-child{border-top:0}.steps .n{font-size:22px;line-height:1.2;color:#047857}.steps .mini{font-size:13px;color:#4b5563}
+.ok.alt2{background:#fff;border-color:#d1d5db}.rec{background:#047857;color:#fff;border-radius:6px;padding:1px 8px;font-size:14px;margin-left:6px}
 </style>
 </head>
 <body>
-<header><span class="logo">🚌</span>デリバリー経路<small>版12/02-G</small></header>
+<header><span class="logo">🚌</span>デリバリー経路<small>版12/02-K</small></header>
 <main>
 <div class="w">
 <div class="step"><div class="h"><span class="n">1</span>予約を選ぶ</div>
@@ -166,7 +168,7 @@ button.go{margin-top:0;height:56px;padding:0;border-radius:12px;font-size:18px;f
 <footer><details class="opt"><summary>データの出典・ご注意</summary>
 バス：北海道オープンデータ（HODA）の札幌圏GTFS（CC-BY-4.0）を加工。<span id="feedinfo"></span><br>
 市電：札幌市交通事業振興公社の時刻表（2026年12月1日改正）から作成（到着は推定）。地下鉄・JRは駅位置（OpenStreetMap）と間隔運転の仮定による目安で、運賃も概算。<br>
-自転車は時速12km・徒歩は分速80m（ともに直線距離の1.25倍）。遅れ・運休は反映しません。住所検索：国土地理院／Nominatim。この画面は試作です。
+徒歩は分速80m（直線距離の1.25倍）。遅れ・運休は反映しません。住所検索：国土地理院／Nominatim。この画面は試作です。
 </details></footer>
 </main>
 
@@ -286,7 +288,7 @@ function searchOnce(M,ctx,O,D,tStart,sink,ext){
   // 徒歩のみ
   const dd=hav(O.la,O.lo,D.la,D.lo);
   if(dd<=2500){const w=walkMin(dd);if(tStart+w>=0)add(sink,M,{o:O,d:D,a:-1,w0:w,legs:[],xw:[],b:-1,w1:0,walkOnly:true,tStart});}
-  if(dd>600&&dd<=9000){const w=Math.max(1,Math.ceil(dd*DETOUR/BIKE_MPM));if(tStart+w>=0)add(sink,M,{o:O,d:D,a:-1,w0:w,legs:[],xw:[],b:-1,w1:0,walkOnly:true,bike:true,tStart});}
+  if(!window.__nobike&&dd>600&&dd<=9000){const w=Math.max(1,Math.ceil(dd*DETOUR/BIKE_MPM));if(tStart+w>=0)add(sink,M,{o:O,d:D,a:-1,w0:w,legs:[],xw:[],b:-1,w1:0,walkOnly:true,bike:true,tStart});}
 }
 function add(sink,M,j){
   if(j.walkOnly){j.leave=j.tStart;j.arrive=j.tStart+j.w0;j.fare=0;j.sig=(j.bike?'bike|':'walk|')+j.o.name+'|'+j.d.name+'|'+j.tStart;}
@@ -410,7 +412,7 @@ const pad=n=>String(n).padStart(2,'0');
 (function(){const n=new Date();$('date').value=n.getFullYear()+'-'+pad(n.getMonth()+1)+'-'+pad(n.getDate());$('time').value=pad(n.getHours())+':'+pad(Math.ceil(n.getMinutes()/5)*5%60);if(n.getMinutes()>55)$('time').value=pad((n.getHours()+1)%24)+':00';})();
 
 const cands={o:null,d:null};
-async function geocode(q){
+async function geocode1(q){
   q=q.trim();if(!q)return [];
   if(q===BOTH)return Object.entries(BASES).map(([n,p])=>({name:n,la:p.la,lo:p.lo,src:'登録地点'}));
   if(BASES[q])return [{name:q,la:BASES[q].la,lo:BASES[q].lo,src:'登録地点'}];
@@ -430,7 +432,32 @@ async function geocode(q){
     }catch(e){}
     if(!out.length)keep.forEach(x=>out.push(x));
   }
+  out.sort((a,b)=>(a.vague?1:0)-(b.vague?1:0)); /* 「市の中心点」は最後に回す（特定できた候補を先頭にする） */
   return out.slice(0,6);
+}
+/* 場所名の言い換え：括弧書き・末尾の番号を取って順に再検索。それでも特定できなければ空/中心点を返す→画面で「地図から選ぶ」 */
+function qVariants(q){const v=[q];const a=q.replace(/[（(][^）)]*[）)]/g,'').trim();if(a&&!v.includes(a))v.push(a);const b=a.replace(/[\s　]*[0-9０-９]{1,4}\s*$/,'').trim();if(b&&!v.includes(b))v.push(b);return v;}
+async function geocode(q){
+  q=(q||'').trim();let keep=[];
+  for(const w of qVariants(q)){const r=await geocode1(w);if(r.length&&!r.every(x=>x.vague))return r;if(r.length&&!keep.length)keep=r;}
+  for(const k of Object.keys(LAND)){if(q.includes(k))return [{name:q+'（'+k+'付近）',la:LAND[k].la,lo:LAND[k].lo,src:'登録地点(OSM)・付近'}];}
+  return keep;
+}
+let _lf=null;
+function loadLeaflet(){if(_lf)return _lf;_lf=new Promise((ok,ng)=>{const l=document.createElement('link');l.rel='stylesheet';l.href='https://unpkg.com/leaflet@1.9.4/dist/leaflet.css';document.head.appendChild(l);const s=document.createElement('script');s.src='https://unpkg.com/leaflet@1.9.4/dist/leaflet.js';s.onload=ok;s.onerror=()=>{_lf=null;ng(new Error('地図を読み込めませんでした'));};document.head.appendChild(s);});return _lf;}
+async function mapPick(key){
+  try{await loadLeaflet();}catch(e){$('msg').innerHTML='<div class="warn">'+esc(e.message)+'（電波を確認してください）</div>';return;}
+  const c0=cands[key],base=(c0&&c0.list&&c0.list[0])||{la:43.0618,lo:141.3545};
+  const ov=document.createElement('div');ov.style.cssText='position:fixed;inset:0;z-index:99;background:#fff;display:flex;flex-direction:column';
+  ov.innerHTML='<div style="padding:10px;font-weight:700;font-size:16px">地図をタップして場所を選んでください</div><div id="mpm" style="flex:1"></div><div style="display:flex;gap:8px;padding:10px"><button id="mpok" style="flex:1;padding:14px;font-size:17px;font-weight:700;background:#2563eb;color:#fff;border:0;border-radius:10px" disabled>この場所にする</button><button id="mpng" style="padding:14px;font-size:16px;border:1px solid #9ca3af;background:#fff;border-radius:10px">やめる</button></div>';
+  document.body.appendChild(ov);
+  const m=L.map('mpm').setView([base.la,base.lo],c0&&c0.list&&c0.list.length?15:13);
+  L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png',{maxZoom:19,attribution:'© OpenStreetMap'}).addTo(m);
+  let mk=null,pt=null;
+  m.on('click',e=>{pt=e.latlng;if(mk)mk.setLatLng(pt);else mk=L.marker(pt).addTo(m);$('mpok').disabled=false;});
+  $('mpng').onclick=()=>{m.remove();ov.remove();};
+  $('mpok').onclick=()=>{const q=$(key).value;cands[key]={q:q,list:[{name:(q||'選んだ場所')+'（地図で選択）',la:pt.lat,lo:pt.lng,src:'地図で選択'}],sel:0};m.remove();ov.remove();$('msg').innerHTML='';renderRes(key);};
+  setTimeout(()=>m.invalidateSize(),200);
 }
 async function resolveBox(inp){
   const key=inp==='o'?'o':'d',res=$(key+'res');res.textContent='検索中…';
@@ -446,11 +473,12 @@ function stopInfo(pt){ // 徒歩10分以内のバス停・電停の事前確認�
 }
 function renderRes(key){
   const c=cands[key],res=$(key+'res');
-  if(!c||!c.list.length){res.innerHTML='<span style="color:#b91c1c">場所が見つかりません（住所や別の名前でお試しください）</span>';return;}
+  if(!c||!c.list.length){res.innerHTML='<span style="color:#b91c1c">場所が見つかりません。場所を選んでください。</span> <button type="button" class="more" style="width:auto;padding:6px 12px;margin:4px 0" onclick="mapPick(\''+key+'\')">地図から選ぶ</button>';return;}
   const one=c.list.length===1||c.q===BOTH;
-  if(one){res.innerHTML='→ '+esc(c.list.map(x=>x.name).join(' ／ ')+'（'+c.list[0].src+'）')+(c.q===BOTH?'':stopInfo(c.list[0])+vagueMsg(c.list[0]));return;}
+  const mb=(pt)=>pt&&pt.vague?' <button type="button" class="more" style="width:auto;padding:6px 12px;margin:4px 0" onclick="mapPick(\''+key+'\')">地図から選ぶ</button>':'';
+  if(one){res.innerHTML='→ '+esc(c.list.map(x=>x.name).join(' ／ ')+'（'+c.list[0].src+'）')+(c.q===BOTH?'':stopInfo(c.list[0])+vagueMsg(c.list[0])+mb(c.list[0]));return;}
   res.innerHTML='→ <select>'+c.list.map((x,i)=>'<option value="'+i+'">'+esc(x.name)+'（'+x.src+'）</option>').join('')+'</select>';
-  const sx=document.createElement('span');res.appendChild(sx);const upd=()=>{sx.innerHTML=stopInfo(c.list[c.sel])+vagueMsg(c.list[c.sel]);};upd();res.querySelector('select').value=c.sel;res.querySelector('select').onchange=e=>{c.sel=+e.target.value;upd();};
+  const sx=document.createElement('span');res.appendChild(sx);const upd=()=>{sx.innerHTML=stopInfo(c.list[c.sel])+vagueMsg(c.list[c.sel])+mb(c.list[c.sel]);};upd();res.querySelector('select').value=c.sel;res.querySelector('select').onchange=e=>{c.sel=+e.target.value;upd();};
 }
 function chosen(key){const c=cands[key];if(!c)return [];return (c.q===BOTH||c.list.length===1)?c.list:[c.list[c.sel]];}
 ['o','d'].forEach(k=>$(k).addEventListener('change',()=>resolveBox(k)));
@@ -581,12 +609,13 @@ async function go(startAt){
   try{
     for(const k of ['o','d']){if(!cands[k]||cands[k].q!==$(k).value||!cands[k].list.length)await resolveBox(k);}
     const Os=chosen('o'),Ds=chosen('d');
-    if(!Os.length||!Ds.length){$('msg').innerHTML='<div class="warn">出発地・目的地の場所が見つかりませんでした。</div>';return;}
+    if(!Os.length||!Ds.length){$('msg').innerHTML='<div class="warn">出発地・目的地の場所が見つかりませんでした。上の「地図から選ぶ」で場所を選んでください。</div>';return;}
     const mode=document.querySelector('input[name=mode]:checked').value;
     const time=startAt||$('time').value;if(!time){$('msg').innerHTML='<div class="warn">時刻を入れてください。</div>';return;}
+    {const mo=+String($('date').value||'').slice(5,7);window.__nobike=(mo>=11||mo<=3);} /* 冬(11〜3月)は自転車を案に出さない */
     const r=runSearch(M,$('date').value,$('dia').value,Os,Ds,time,mode);
     lastQ={Os,Ds};
-    const vg=[].concat(Os,Ds).some(x=>x.vague);if(vg)$('msg').innerHTML='<div class="warn">⚠️ 出発地または目的地が「市・区の中心点」になっています（場所を特定できていません）。下の結果は正しくない可能性が高いので、住所（番地まで）か別の名前で入れ直してください。</div>';
+    const vg=[].concat(Os,Ds).some(x=>x.vague);if(vg){$('msg').innerHTML='<div class="warn">⚠️ 場所を特定できません。場所を選んでください（場所の下の「地図から選ぶ」を押すと、地図で選べます）。</div>';return;}
     if(!r.list.length){$('out').innerHTML='<div class="card"><div class="empty">経路が見つかりませんでした。<br>（目的地・出発地の徒歩10分以内にバス停が無い／時間帯に便が無い／乗換2回以上が必要、のいずれか。場所の下の表示を確認してください）</div></div>';return;}
     const tg=(time.split(':')[0]*60)+(+time.split(':')[1]);
     const noun=curItem?(curItem.type==='DEL'?'お届け':'回収'):(mode==='arr'?'回収':'お届け');
@@ -595,26 +624,34 @@ async function go(startAt){
     if(!best){ban='<div class="ok ng"><b>⚠️ '+time+' までに着く便が見つかりません</b><div class="sub">時刻を早めるか、拠点を変えてください</div></div>';}
     else{
       const dirTxt=(mode==='arr'?'回収に行く（拠点→お客様）':'お届け後の帰り（お客様→拠点）')+(curItem?'　担当：'+(curItem.assignee||'未定'):'');
-      const line4=(mode==='arr'?time+'の'+noun+'に、'+(tg-best.arrive)+'分の余裕':time+'の'+noun+'から、'+(best.leave-tg)+'分後に出発')+'・運賃 '+(best.legs.length?money(best.fare):'¥0');
-      const sg=[],lg=[];
-      const wal=(m)=>{if(m>0){sg.push({m:m,c:'var(--walk)'});lg.push((best.bike?'自転車':'徒歩')+m+'分');}};
-      if(!best.legs.length)wal(best.w0);
-      else{
-        wal(best.w0);
-        {const g0=best.legs[0],p0=M.pats[g0.pi];const w=g0.start+p0.o[g0.i]-(best.leave+best.w0);if(w>=1){sg.push({m:w,c:'var(--wait)'});lg.push('待ち'+w+'分');}}
-        best.legs.forEach((g,idx)=>{const p=M.pats[g.pi],dp=g.start+p.o[g.i],ar=g.start+p.o[g.j];
-          const kn=p.tram?'市電':p.rail?(String(p.name).indexOf('JR')===0?'JR':'地下鉄'):'バス';
-          sg.push({m:ar-dp,c:'var(--bus)'});lg.push(kn+(ar-dp)+'分（'+String(p.name).split(/\s/)[0]+'）');
-          if(idx<best.legs.length-1){const nx=best.legs[idx+1];const xw=best.xw[idx];const nw=nx.start+M.pats[nx.pi].o[nx.i]-(ar+xw);
-            if(xw>0){sg.push({m:xw,c:'var(--walk)'});lg.push('乗換徒歩'+xw+'分');}if(nw>=1){sg.push({m:nw,c:'var(--wait)'});lg.push('待ち'+nw+'分');}}});
-        wal(best.w1);
-      }
-      const alts=r.list.filter(j=>j!==best).sort((a,b)=>((b.tags||[]).length-(a.tags||[]).length)).slice(0,2);
-      ban='<div class="ok"><b>✓ この便で間に合います</b><div class="sub">'+dirTxt+'</div><div class="big">'+fmt(best.leave)+' → '+fmt(best.arrive)+'</div><div class="sub">'+line4+'</div>'
-        +'<div class="bar">'+sg.map(x=>'<i style="flex:'+Math.max(x.m,1)+';background:'+x.c+'"></i>').join('')+'</div><div class="sub">'+lg.join(' ／ ')+'</div>'
-        +alts.map(a=>'<div class="alt"><span>'+esc((a.tags&&a.tags[0])||'別の案')+'</span><span>'+fmt(a.leave)+' → '+fmt(a.arrive)+'</span></div>').join('')+'</div>';
+      const CN=['①','②','③','④','⑤','⑥','⑦','⑧','⑨','⑩'];
+      const stepsOf=(j)=>{const st=[];
+        if(!j.legs.length){st.push('歩く <b>'+j.w0+'分</b> → '+esc(j.d.name));}
+        else{
+          const g0=j.legs[0],p0=M.pats[g0.pi];
+          if(j.w0>0)st.push('歩く <b>'+j.w0+'分</b> → '+gl(p0.s[g0.i]));
+          j.legs.forEach((g,idx)=>{const p=M.pats[g.pi],dp=g.start+p.o[g.i];
+            const kn=p.tram?'市電':p.rail?(String(p.name).indexOf('JR')===0?'電車':'地下鉄'):'バス';
+            st.push(kn+'に乗る <b>'+fmt(dp)+'発</b>　'+gl(p.s[g.i])+'<div class="mini">'+esc(p.name)+(p.h?'　'+esc(p.h)+'行き':'')+'</div>');
+            if(idx<j.legs.length-1){const nx=j.legs[idx+1],pn=M.pats[nx.pi],xw=j.xw[idx];
+              st.push('降りる '+gl(p.s[g.j])+(xw>0?'　→ 歩く <b>'+xw+'分</b> → '+gl(pn.s[nx.i]):''));}
+            else st.push('降りる '+gl(p.s[g.j]));});
+          if(j.w1>0)st.push('歩く <b>'+j.w1+'分</b> → '+esc(j.d.name));
+        }
+        st.push('着く <b>'+fmt(j.arrive)+'</b>');
+        return '<ol class="steps">'+st.map((t,i)=>'<li><span class="n">'+(CN[i]||(i+1))+'</span><div>'+t+'</div></li>').join('')+'</ol>';};
+      const LB={'最速':'一番早い','最安':'いちばん安い','乗換少':'乗換が少ない','歩き最少':'歩きが少ない','待ち最少':'待ち時間が少ない','途中を徒歩':'途中を歩く','最遅出発':'ゆっくり出られる','徒歩のみ':'歩くだけ','地下鉄・JR':'地下鉄・電車','バス・市電':'バス・市電'};
+      const pool=okl.slice().sort(srt);
+      const cand=[best].concat(pool.filter(j=>j!==best)).slice(0,5);
+      const used={};
+      const cardOf=(j,i)=>{let lb='';for(const t of (j.tags||[])){if(LB[t]&&!used[LB[t]]){lb=LB[t];used[lb]=1;break;}}
+        const nt=Math.max(0,j.legs.length-1);
+        const sub=mode==='arr'?(tg-j.arrive)+'分の余裕':fmt(j.leave)+'に出発';
+        return '<div class="ok'+(j===best?'':' alt2')+'"><b>案'+(i+1)+'　'+(lb||'別の行き方')+'</b>'+(j===best?' <span class="rec">★ おすすめ</span>':'')
+          +'<div class="big">'+fmt(j.arrive)+' 着</div><div class="sub">'+(j.arrive-j.leave)+'分（'+fmt(j.leave)+'出発）・'+(j.legs.length?money(j.fare):'¥0')+'・'+sub+(j.legs.length?'・乗換'+nt+'回':'')+'</div>'+stepsOf(j)+'</div>';};
+      ban='<div class="sub" style="margin:6px 2px">'+dirTxt+'</div>'+cand.map(cardOf).join('');
     }
-    $('out').innerHTML=ban+'<details class="opt"><summary>詳しい経路（全'+r.list.length+'案）</summary>'+r.list.map(renderJ).join('')+'</details>';
+    $('out').innerHTML=ban+'<details class="opt"><summary>くわしい時刻表（全'+r.list.length+'案）</summary>'+r.list.map(renderJ).join('')+'</details>';
     if(mode==='dep'){const b=document.createElement('button');b.className='more';b.textContent='この後の便をさらに見る';
       const nl=Math.min(...r.list.map(j=>j.leave))+1;b.onclick=()=>{$('time').value=fmt(nl).slice(0,5);go();};$('out').appendChild(b);}
   }catch(e){$('msg').innerHTML='<div class="warn">エラー：'+esc(e.message)+'</div>';}
