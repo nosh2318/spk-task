@@ -179,10 +179,10 @@ function dateInfo(M,iso,dia){ // iso: YYYY-MM-DD
   const [y,m,d]=iso.split('-').map(Number);const dt=new Date(y,m-1,d);const w=dt.getDay();const ds=iso.replace(/-/g,'');
   const hol=(w===0||w===6||M.hol.has(ds));
   const isHol=dia==='hd'?true:dia==='wk'?false:hol;
-  return {ds,dow:(w+6)%7,isHol,autoHol:hol,holName:(M.hol.has(ds)?'祝日等':w===0?'日曜':w===6?'土曜':'平日')};
+  return {ds,dow:dia==='hd'?6:dia==='wk'?2:(w+6)%7,man:dia==='hd'||dia==='wk',isHol,autoHol:hol,holName:(M.hol.has(ds)?'祝日等':w===0?'日曜':w===6?'土曜':'平日')};
 }
 function mkCtx(M,di){
-  const act=M.bus.svc.map(s=>{let on=di.ds>=s.s&&di.ds<=s.e&&s.d[di.dow]===1;for(const [d,t] of s.x)if(d===di.ds)on=(t===1);return on;});
+  const act=M.bus.svc.map(s=>{let on=di.ds>=s.s&&di.ds<=s.e&&s.d[di.dow]===1;if(!di.man)for(const [d,t] of s.x)if(d===di.ds)on=(t===1);return on;});
   const cache=new Array(M.pats.length);
   return {di,starts(pi){let c=cache[pi];if(c)return c;const p=M.pats[pi];c=[];for(const [sv,t] of p.t){const ok=sv>=1000?((sv-1000)===(di.isHol?1:0)):act[sv];if(ok)c.push(t);}c.sort((a,b)=>a-b);return cache[pi]=c;}};
 }
@@ -247,7 +247,7 @@ function searchOnce(M,ctx,O,D,tStart,sink){
   if(dd<=2500){const w=walkMin(dd);if(tStart+w>=0)add(sink,M,{o:O,d:D,a:-1,w0:w,legs:[],xw:[],b:-1,w1:0,walkOnly:true,tStart});}
 }
 function add(sink,M,j){
-  if(j.walkOnly){j.leave=j.tStart;j.arrive=j.tStart+j.w0;j.fare=0;j.sig='walk|'+j.o.name+'|'+j.d.name;}
+  if(j.walkOnly){j.leave=j.tStart;j.arrive=j.tStart+j.w0;j.fare=0;j.sig='walk|'+j.o.name+'|'+j.d.name+'|'+j.tStart;}
   else{
     const f=j.legs[0],l=j.legs[j.legs.length-1];
     const dep=f.start+M.pats[f.pi].o[f.i];j.leave=dep-j.w0;
@@ -311,7 +311,7 @@ function runSearch(M,iso,dia,Os,Ds,hhmm,mode){
   const wk=all.filter(j=>j.walkOnly),tr=all.filter(j=>!j.walkOnly);
   let list=mode==='dep'?pickDepart(tr):pickArrive(tr);
   // 徒歩のみは「20分以内」か、乗れる便が無いときだけ出す
-  const w=wk.sort((a,b)=>a.w0-b.w0)[0];
+  const w=wk.sort((a,b)=>a.w0-b.w0||b.leave-a.leave)[0];
   if(w&&(w.w0<=20||!list.length)){w.tags=['徒歩のみ'];list.push(w);list.sort((a,b)=>mode==='dep'?(a.arrive-b.arrive):(b.leave-a.leave));}
   return {di,list,count:all.length};
 }
@@ -351,19 +351,22 @@ async function geocode(q){
   try{
     const r=await fetch('https://msearch.gsi.go.jp/address-search/AddressSearch?q='+encodeURIComponent(q.includes('札幌')?q:'札幌市'+q));
     const js=await r.json();
-    for(const f of js){const [lo,la]=f.geometry.coordinates;if(la>42.95&&la<43.2&&lo>141.2&&lo<141.5)out.push({name:f.properties.title,la,lo,src:'国土地理院',vague:!/[0-9０-９丁目番]/.test(f.properties.title)});}
+    for(const f of js){const [lo,la]=f.geometry.coordinates;if(la>42.95&&la<43.2&&lo>141.2&&lo<141.5)out.push({name:f.properties.title,la,lo,src:'国土地理院',vague:!/[0-9０-９丁目番]/.test(f.properties.title)&&/[市区町村]$/.test(f.properties.title.trim())});}
   }catch(e){}
-  if(!out.length){
+  if(!out.length||out.every(x=>x.vague)){
+    const keep=out.slice();
     try{
       const r=await fetch('https://nominatim.openstreetmap.org/search?format=json&limit=5&accept-language=ja&viewbox=141.2,43.2,141.5,42.95&bounded=1&q='+encodeURIComponent(q));
-      const js=await r.json();for(const f of js)out.push({name:f.display_name.split(',').slice(0,3).join(' '),la:+f.lat,lo:+f.lon,src:'OpenStreetMap'});
+      const js=await r.json();const nn=[];for(const f of js)nn.push({name:f.display_name.split(',').slice(0,3).join(' '),la:+f.lat,lo:+f.lon,src:'OpenStreetMap'});
+      if(nn.length){out.length=0;nn.forEach(x=>out.push(x));}
     }catch(e){}
+    if(!out.length)keep.forEach(x=>out.push(x));
   }
   return out.slice(0,6);
 }
 async function resolveBox(inp){
   const key=inp==='o'?'o':'d',res=$(key+'res');res.textContent='検索中…';
-  const c=await geocode($(inp).value);cands[key]={q:$(inp).value,list:c,sel:0};renderRes(key);
+  const q0=$(inp).value;const c=await geocode(q0);if($(inp).value!==q0)return;cands[key]={q:q0,list:c,sel:0};renderRes(key);
 }
 function vagueMsg(pt){return pt&&pt.vague?'<br><span style="color:#b91c1c;font-weight:700">⚠️ 場所を特定できません（市・区の中心点です）。住所（番地まで）か別の名前で入れ直してください。この結果は信用しないでください。</span>':'';}
 function stopInfo(pt){ // 徒歩10分以内のバス停・電停の事前確認（表示用）
