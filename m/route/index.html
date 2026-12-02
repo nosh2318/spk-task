@@ -147,7 +147,7 @@ footer details.opt>summary{color:#6b7280;font-weight:600}
 
 <script>
 /*CORE-BEGIN*/
-const WALK_MPM=80, DETOUR=1.25, MAXWALK_M=1000, BASEWALK_M=640, XFER_M=250, XFER_BUF=2, MAXACC=24;
+const WALK_MPM=80, DETOUR=1.25, MAXWALK_M=1000, BASEWALK_M=640, XFER_M=250, XFER_BUF=2, MAXACC=24, EXTWALK_M=1500;
 function hav(la1,lo1,la2,lo2){const R=6371000,p=Math.PI/180;const a=Math.sin((la2-la1)*p/2)**2+Math.cos(la1*p)*Math.cos(la2*p)*Math.sin((lo2-lo1)*p/2)**2;return 2*R*Math.asin(Math.sqrt(a));}
 function walkMin(m){return Math.max(1,Math.ceil(m*DETOUR/WALK_MPM));}
 function fmt(m){const d=m>=1440;m=((m%1440)+1440)%1440;return String(Math.floor(m/60)).padStart(2,'0')+':'+String(m%60).padStart(2,'0')+(d?'(翌)':'');}
@@ -206,8 +206,8 @@ function fareOf(M,leg){
   const v=z.u[a*z.n+b];return v?v*10:null;
 }
 // 1組(出発地点, 目的地点, 出発可能時刻)の探索。journeys を Map(sig)に足す
-function searchOnce(M,ctx,O,D,tStart,sink){
-  const acc=nearStops(M,O,capOf(O)),egr=nearStops(M,D,capOf(D)); // 現在地(GPS)以外は、出発地・目的地とも徒歩10分(640m)以内のバス停だけ
+function searchOnce(M,ctx,O,D,tStart,sink,ext){
+  const acc=nearStops(M,O,ext?EXTWALK_M:capOf(O)),egr=nearStops(M,D,ext?EXTWALK_M:capOf(D)); // 現在地(GPS)以外は、出発地・目的地とも徒歩10分(640m)以内のバス停だけ
   if(!acc.length||!egr.length)return;
   const egm=new Map(egr.map(([i,m])=>[i,m]));
   // 各パターンで「降りられる位置」だけ先に拾う
@@ -223,8 +223,9 @@ function searchOnce(M,ctx,O,D,tStart,sink){
       for(let j=pos+1;j<p.s.length;j++){if(p.dr.has(j))continue;const arr=start+p.o[j];const sj=p.s[j];
         const cur=best1.get(sj);if(!cur||arr<cur.arr)best1.set(sj,{arr,leg:{pi,i:pos,j,start}});
         const em=egm.get(sj);
-        if(em!==undefined){add(sink,M,{o:O,d:D,a,w0,legs:[{pi,i:pos,j,start}],xw:[],b:sj,w1:walkMin(em)});}}
+        if(em!==undefined){if(ext&&am<=capOf(O)&&em<=capOf(D))continue;add(sink,M,{o:O,d:D,a,w0,legs:[{pi,i:pos,j,start}],xw:[],b:sj,w1:walkMin(em),ext:!!ext});}}
     }
+    if(ext)continue;
     // 乗換1回
     for(const [x,r1] of best1){
       const nbs=[[x,0]].concat(M.nb[x]);
@@ -242,6 +243,7 @@ function searchOnce(M,ctx,O,D,tStart,sink){
       }
     }
   }
+  if(ext)return;
   // 徒歩のみ
   const dd=hav(O.la,O.lo,D.la,D.lo);
   if(dd<=2500){const w=walkMin(dd);if(tStart+w>=0)add(sink,M,{o:O,d:D,a:-1,w0:w,legs:[],xw:[],b:-1,w1:0,walkOnly:true,tStart});}
@@ -302,14 +304,21 @@ function runSearch(M,iso,dia,Os,Ds,hhmm,mode){
   const di=dateInfo(M,iso,dia),ctx=mkCtx(M,di);
   const [h,m]=hhmm.split(':').map(Number),T=h*60+m;const sink=new Map();
   for(const O of Os)for(const D of Ds){
-    if(mode==='dep')searchOnce(M,ctx,O,D,T,sink);
-    else for(let S=T-10;S>=T-240;S-=10)searchOnce(M,ctx,O,D,Math.max(S,0),sink);
+    if(mode==='dep'){searchOnce(M,ctx,O,D,T,sink);searchOnce(M,ctx,O,D,T,sink,true);}
+    else for(let S=T-10;S>=T-240;S-=10){searchOnce(M,ctx,O,D,Math.max(S,0),sink);searchOnce(M,ctx,O,D,Math.max(S,0),sink,true);}
   }
   let all=[...sink.values()];
   if(mode==='arr')all=all.filter(j=>j.arrive<=T&&j.leave>=0);
   all.forEach(j=>{j.wt=waitTotal(M,j);});
-  const wk=all.filter(j=>j.walkOnly),tr=all.filter(j=>!j.walkOnly);
+  const wk=all.filter(j=>j.walkOnly),tr=all.filter(j=>!j.walkOnly&&!j.ext),ex=all.filter(j=>j.ext);
   let list=mode==='dep'?pickDepart(tr):pickArrive(tr);
+  // 乗り継ぎ案があるとき：片側を長めに歩いて乗換なしにする案を1つ足す（乗換を減らす目的）
+  if(list.some(j=>j.legs.length>=2)&&!list.some(j=>j.legs.length===1)){
+    const ref=list.filter(j=>j.legs.length)[0];
+    const okx=ex.filter(j=>walkTotal(j)<=40&&(mode==='dep'?j.arrive<=ref.arrive+25:j.leave>=ref.leave-25));
+    if(okx.length){okx.sort((a,b)=>mode==='dep'?(a.arrive-b.arrive||walkTotal(a)-walkTotal(b)):(b.leave-a.leave||walkTotal(a)-walkTotal(b)));
+      const x=okx[0];x.tags=['乗換なし・徒歩多め'];list.push(x);list.sort((a,b)=>mode==='dep'?(a.arrive-b.arrive):(b.leave-a.leave));}
+  }
   // 徒歩のみは「20分以内」か、乗れる便が無いときだけ出す
   const w=wk.sort((a,b)=>a.w0-b.w0||b.leave-a.leave)[0];
   if(w&&(w.w0<=20||!list.length)){w.tags=['徒歩のみ'];list.push(w);list.sort((a,b)=>mode==='dep'?(a.arrive-b.arrive):(b.leave-a.leave));}
