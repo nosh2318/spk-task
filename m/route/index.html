@@ -130,6 +130,7 @@ function mkCtx(M,di){
   const cache=new Array(M.pats.length);
   return {di,starts(pi){let c=cache[pi];if(c)return c;const p=M.pats[pi];c=[];for(const [sv,t] of p.t){const ok=sv>=1000?((sv-1000)===(di.isHol?1:0)):act[sv];if(ok)c.push(t);}c.sort((a,b)=>a-b);return cache[pi]=c;}};
 }
+function capOf(pt){return (pt.src||'').indexOf('GPS')===0?MAXWALK_M:BASEWALK_M;}
 function nearStops(M,pt,maxm){
   const r=[];M.stops.forEach((s,i)=>{if(Math.abs(s.la-pt.la)>0.012||Math.abs(s.lo-pt.lo)>0.016)return;if(!M.byStop[i].length)return;
     const m=hav(pt.la,pt.lo,s.la,s.lo);if(m<=maxm)r.push([i,m]);});
@@ -150,7 +151,7 @@ function fareOf(M,leg){
 }
 // 1組(出発地点, 目的地点, 出発可能時刻)の探索。journeys を Map(sig)に足す
 function searchOnce(M,ctx,O,D,tStart,sink){
-  const acc=nearStops(M,O,O.src==='登録地点'?BASEWALK_M:MAXWALK_M),egr=nearStops(M,D,D.src==='登録地点'?BASEWALK_M:MAXWALK_M); // 拠点（登録地点）からは徒歩10分(640m)以内のバス停だけ
+  const acc=nearStops(M,O,capOf(O)),egr=nearStops(M,D,capOf(D)); // 現在地(GPS)以外は、出発地・目的地とも徒歩10分(640m)以内のバス停だけ
   if(!acc.length||!egr.length)return;
   const egm=new Map(egr.map(([i,m])=>[i,m]));
   // 各パターンで「降りられる位置」だけ先に拾う
@@ -308,13 +309,20 @@ async function resolveBox(inp){
   const key=inp==='o'?'o':'d',res=$(key+'res');res.textContent='検索中…';
   const c=await geocode($(inp).value);cands[key]={q:$(inp).value,list:c,sel:0};renderRes(key);
 }
+function stopInfo(pt){ // 徒歩10分以内のバス停・電停の事前確認（表示用）
+  if(!M)return '';const near=nearStops(M,pt,capOf(pt));
+  if(near.length){const names=[...new Set(near.map(([i])=>M.stops[i].n))];const f=near[0];
+    return '　<span class="mini" style="color:#047857">近くのバス停：'+names.length+'か所（最寄り '+esc(M.stops[f[0]].n)+' 徒歩'+walkMin(f[1])+'分）</span>';}
+  const far=nearStops(M,pt,3000)[0];
+  return '　<span class="mini" style="color:#b91c1c">徒歩10分以内にバス停がありません'+(far?'（最寄り '+esc(M.stops[far[0]].n)+' 徒歩'+walkMin(far[1])+'分）':'')+'</span>';
+}
 function renderRes(key){
   const c=cands[key],res=$(key+'res');
   if(!c||!c.list.length){res.innerHTML='<span style="color:#b91c1c">場所が見つかりません（住所や別の名前でお試しください）</span>';return;}
   const one=c.list.length===1||c.q===BOTH;
-  if(one){res.textContent='→ '+c.list.map(x=>x.name).join(' ／ ')+'（'+c.list[0].src+'）';return;}
+  if(one){res.innerHTML='→ '+esc(c.list.map(x=>x.name).join(' ／ ')+'（'+c.list[0].src+'）')+(c.q===BOTH?'':stopInfo(c.list[0]));return;}
   res.innerHTML='→ <select>'+c.list.map((x,i)=>'<option value="'+i+'">'+esc(x.name)+'（'+x.src+'）</option>').join('')+'</select>';
-  res.querySelector('select').value=c.sel;res.querySelector('select').onchange=e=>{c.sel=+e.target.value;};
+  const sx=document.createElement('span');res.appendChild(sx);const upd=()=>{sx.innerHTML=stopInfo(c.list[c.sel]);};upd();res.querySelector('select').value=c.sel;res.querySelector('select').onchange=e=>{c.sel=+e.target.value;upd();};
 }
 function chosen(key){const c=cands[key];if(!c)return [];return (c.q===BOTH||c.list.length===1)?c.list:[c.list[c.sel]];}
 ['o','d'].forEach(k=>$(k).addEventListener('change',()=>resolveBox(k)));
@@ -390,7 +398,7 @@ async function go(startAt){
     const time=startAt||$('time').value;if(!time){$('msg').innerHTML='<div class="warn">時刻を入れてください。</div>';return;}
     const r=runSearch(M,$('date').value,$('dia').value,Os,Ds,time,mode);
     lastQ={Os,Ds};
-    if(!r.list.length){$('out').innerHTML='<div class="card"><div class="empty">経路が見つかりませんでした。<br>（近くにバス停が無い・時間帯に便が無い・乗換2回以上が必要、のいずれか）</div></div>';return;}
+    if(!r.list.length){$('out').innerHTML='<div class="card"><div class="empty">経路が見つかりませんでした。<br>（目的地・出発地の徒歩10分以内にバス停が無い／時間帯に便が無い／乗換2回以上が必要、のいずれか。場所の下の表示を確認してください）</div></div>';return;}
     $('out').innerHTML=r.list.map(renderJ).join('');
     if(mode==='dep'){const b=document.createElement('button');b.className='more';b.textContent='この後の便をさらに見る';
       const nl=Math.min(...r.list.map(j=>j.leave))+1;b.onclick=()=>{$('time').value=fmt(nl).slice(0,5);go();};$('out').appendChild(b);}
