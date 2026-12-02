@@ -132,7 +132,7 @@ async function runTarget(browser, t) {
     for (let k = 0; k < Math.min(FAR_N, span); k++) { const d = addDays(today, NEAR + ((slot * FAR_N + k) % span)); if (!dates.includes(d)) dates.push(d); }
   }
   const canary = plan.canary; if (canary && !dates.includes(canary.dd)) dates.push(canary.dd);
-  const jobs = []; for (const d of dates) for (const days of (ONLY_DAYS.length ? ONLY_DAYS : [1, 2])) jobs.push({ d, days });
+  const jobs = []; for (const d of dates) for (const days of (ONLY_DAYS.length ? ONLY_DAYS : [1, 2])) if (addDays(d, days - 1) <= HI) jobs.push({ d, days });  // 12/03 返却が HI より先（3/31 発の2日借り）は読まない（サイトの暦の外で時間切れになる）
   const ctx = await browser.newContext({ locale: 'ja-JP', timezoneId: 'Asia/Tokyo', userAgent: undefined });
   await ctx.route('**/*', r => BLOCK.test(r.request().url()) ? r.abort() : r.continue());
   const obs = [], errs = [], failed = []; let i = 0;
