@@ -95,6 +95,10 @@ details.opt>summary::-webkit-details-marker{display:none}
 details.opt>summary::before{content:"▸ "}
 details.opt[open]>summary::before{content:"▾ "}
 footer details.opt>summary{color:#6b7280;font-weight:600}
+.pick{margin-top:10px;padding:10px;background:#eff6ff;border-radius:12px}
+.pick .seg{margin-top:0}
+.pick select{margin-top:8px;background:#fff}
+.pick .note{margin-top:6px}
 .more{width:100%;padding:10px;border:1px solid #2563eb;color:#2563eb;background:#fff;border-radius:10px;font-size:15px;font-weight:700}
 </style>
 </head>
@@ -102,6 +106,15 @@ footer details.opt>summary{color:#6b7280;font-weight:600}
 <header><span class="logo">🚌</span>デリバリー経路<small>バス・市電</small></header>
 <main>
 <div class="box">
+  <div class="row">
+    <div><label for="date">日付</label><input id="date" type="date"></div>
+    <div><label for="time">時刻</label><input id="time" type="time"></div>
+  </div>
+  <div id="pick" class="pick">
+    <div class="seg" id="pkseg"><label><input type="radio" name="pk" value="DEL" checked><span>お届け</span></label><label><input type="radio" name="pk" value="COL"><span>回収</span></label></div>
+    <select id="pksel" aria-label="対象の予約"></select>
+    <div class="note" id="pknote"></div>
+  </div>
   <div class="pts">
     <div class="pt"><span class="dot a"></span><input id="o" type="text" value="両拠点（バイヤード・ビッグスロット）" autocomplete="off" aria-label="出発地"></div>
     <div class="chips" id="ochips"></div>
@@ -110,10 +123,6 @@ footer details.opt>summary{color:#6b7280;font-weight:600}
     <div class="chips" id="dchips"></div>
     <div class="resolved" id="dres"></div>
     <button class="sw" id="swap" type="button" aria-label="出発地と目的地を入れ替え">⇅</button>
-  </div>
-  <div class="row">
-    <div><label for="date">日付</label><input id="date" type="date"></div>
-    <div><label for="time">時刻</label><input id="time" type="time"></div>
   </div>
   <div class="seg">
     <label><input type="radio" name="mode" value="dep" checked><span>この時刻に出発</span></label>
@@ -374,6 +383,26 @@ function renderRes(key){
 }
 function chosen(key){const c=cands[key];if(!c)return [];return (c.q===BOTH||c.list.length===1)?c.list:[c.list[c.sel]];}
 ['o','d'].forEach(k=>$(k).addEventListener('change',()=>resolveBox(k)));
+/* 予約から選ぶ：アプリの🚌経路ボタンが端末に置いた「その日のお届け・回収」(localStorage route_targets_v1) から選ぶ。DBには触れない・ログイン不要 */
+function pickData(){try{return JSON.parse(localStorage.getItem('route_targets_v1')||'null');}catch(e){return null;}}
+function renderPick(){
+  const sel=$('pksel'),note=$('pknote'),kind=(document.querySelector('input[name=pk]:checked')||{}).value||'DEL',pd=pickData(),day=$('date').value;
+  sel.innerHTML='';
+  if(!pd||pd.date!==day||!Array.isArray(pd.items)){sel.disabled=true;sel.innerHTML='<option>この日の予約は未読込です</option>';note.textContent='業務アプリの各予約にある「🚌経路」から開くと、その日のお届け・回収から選べます。下に直接入力しても検索できます。';return;}
+  const list=pd.items.filter(x=>x.type===kind);
+  if(!list.length){sel.disabled=true;sel.innerHTML='<option>この日の'+(kind==='DEL'?'お届け':'回収')+'はありません</option>';note.textContent='';return;}
+  sel.disabled=false;sel.innerHTML='<option value="">'+(kind==='DEL'?'お届け':'回収')+'先を選ぶ（'+list.length+'件）</option>'+list.map((x,i)=>'<option value="'+i+'">'+esc((x.time||'--:--')+'　'+(x.name||'名前なし')+'　'+(x.place||'（場所未入力）')+(x.done?'　✔完了':''))+'</option>').join('');
+  note.textContent='アプリで開いた時点の内容です（'+(pd.savedAt||'')+'）。変更があった時はアプリの🚌経路から開き直してください。';
+  sel.onchange=async()=>{const x=list[+sel.value];if(sel.value===''||!x)return;
+    if(!x.place){$('msg').innerHTML='<div class="warn">この予約は場所が未入力です。アプリで場所を入れてから開き直してください。</div>';return;}
+    $('msg').innerHTML='';
+    if(kind==='COL'){$('o').value=x.place;$('d').value=BOTH;}else{$('o').value=BOTH;$('d').value=x.place;}
+    document.querySelector('input[name=mode][value='+(kind==='COL'?'dep':'arr')+']').checked=true;
+    if(x.time)$('time').value=x.time;
+    cands.o=null;cands.d=null;updDia();await Promise.all([resolveBox('o'),resolveBox('d')]);};
+}
+document.querySelectorAll('input[name=pk]').forEach(e=>e.addEventListener('change',renderPick));
+$('date').addEventListener('change',renderPick);
 $('swap').onclick=()=>{const a=$('o').value;$('o').value=$('d').value||'';$('d').value=a;[cands.o,cands.d]=[cands.d,cands.o];if(cands.o)renderRes('o');else $('ores').textContent='';if(cands.d)renderRes('d');else $('dres').textContent='';};
 function updDia(){if(!M)return;const di=dateInfo(M,$('date').value,'auto');const sel=$('dia').value;
   let t='この日は「'+di.holName+'」→ '+(di.autoHol?'休日':'平日')+'ダイヤとして計算';if(sel!=='auto')t='ダイヤを手動指定：'+(sel==='hd'?'土日祝':'平日');
@@ -398,8 +427,10 @@ async function init(){
       if(back){$('o').value=to;$('d').value=BOTH;}else{$('o').value=BOTH;$('d').value=to;}
       document.querySelector('input[name=mode][value='+(back?'dep':'arr')+']').checked=true;
       if(qs.get('time'))$('time').value=qs.get('time');
+      document.querySelector('input[name=pk][value='+(back?'COL':'DEL')+']').checked=true;
       updDia();await Promise.all([resolveBox('o'),resolveBox('d')]);
     }
+    renderPick();
   }catch(e){$('msg').innerHTML='<div class="warn">データの読み込みに失敗しました（'+esc(e.message)+'）。</div>';}
 }
 function money(v){return v===null?'運賃不明':'¥'+v.toLocaleString();}
