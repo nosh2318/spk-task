@@ -61,7 +61,11 @@ const put = async (t, payload) => {
 };
 const PAR = +process.env.CHK_PAR || 3;           // 同時に開くページ数（相手に負担をかけない）
 const NEAR = +process.env.CHK_NEAR || 15;        // 今日〜14日は毎回
-const FAR = 61;                                  // 60日先まで。残り（15〜60日）は30分ごとに1日ずつ回す＝1日で一巡
+// 12/02 点検の範囲は今日〜HI（2027-03-31）。15日目〜HI は1回に FAR_N 日ずつ回す（以前は60日先まで＝1/30 で止まり、3/31 まで未確認だった）
+const HI = process.env.CHK_HI || '2027-03-31';
+const FAR_N = +process.env.CHK_FAR_N || 3;
+const ONLY_DATES = (process.env.CHK_DATES || '').split(',').filter(Boolean);   // 指定した日だけ読む（まとめて読み直す時）
+const ONLY_DAYS = (process.env.CHK_DAYS || '').split(',').filter(Boolean).map(Number);
 const WAITS = [20000, 40000, 60000];           // 時間切れなら待ちを延ばしてやり直す（最大3回）
 const T0 = Date.now(), BUDGET = 19 * 60000;     // Actions は25分で切れる。19分を過ぎたらやり直しはしない
 const late = () => Date.now() - T0 > BUDGET;
@@ -121,10 +125,14 @@ async function runTarget(browser, t) {
   const want = new Set(plan.classes.map(c => c.cls));
   const today = plan.today, slot = Math.floor(Date.now() / 1800000);
   const dates = [];
-  for (let i = t.from || 0; i < NEAR; i++) dates.push(addDays(today, i));
-  dates.push(addDays(today, NEAR + (slot % (FAR - NEAR))));
+  const span = Math.max(0, Math.round((Date.parse(HI + 'T00:00:00Z') - Date.parse(today + 'T00:00:00Z')) / 86400000) + 1 - NEAR);
+  if (ONLY_DATES.length) dates.push(...ONLY_DATES.filter(d => d >= addDays(today, t.from || 0) && d <= HI));
+  else {
+    for (let i = t.from || 0; i < NEAR; i++) dates.push(addDays(today, i));
+    for (let k = 0; k < Math.min(FAR_N, span); k++) { const d = addDays(today, NEAR + ((slot * FAR_N + k) % span)); if (!dates.includes(d)) dates.push(d); }
+  }
   const canary = plan.canary; if (canary && !dates.includes(canary.dd)) dates.push(canary.dd);
-  const jobs = []; for (const d of dates) for (const days of [1, 2]) jobs.push({ d, days });
+  const jobs = []; for (const d of dates) for (const days of (ONLY_DAYS.length ? ONLY_DAYS : [1, 2])) jobs.push({ d, days });
   const ctx = await browser.newContext({ locale: 'ja-JP', timezoneId: 'Asia/Tokyo', userAgent: undefined });
   await ctx.route('**/*', r => BLOCK.test(r.request().url()) ? r.abort() : r.continue());
   const obs = [], errs = [], failed = []; let i = 0;
