@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="robots" content="noindex">
-<title>デリバリー経路（バス・市電）試作</title>
+<title>デリバリー経路（バス・市電・地下鉄・JR・自転車）</title>
 <style>
 *{box-sizing:border-box}
 body{margin:0;font:15px/1.5 -apple-system,"Hiragino Sans","Noto Sans JP",sans-serif;background:#f3f4f6;color:#1f2937}
@@ -103,7 +103,7 @@ footer details.opt>summary{color:#6b7280;font-weight:600}
 </style>
 </head>
 <body>
-<header><span class="logo">🚌</span>デリバリー経路<small>バス・市電</small></header>
+<header><span class="logo">🚌</span>デリバリー経路<small>バス・市電・地下鉄・JR・自転車</small></header>
 <main>
 <div class="box">
   <div class="row">
@@ -139,7 +139,7 @@ footer details.opt>summary{color:#6b7280;font-weight:600}
 <div id="out"></div>
 <footer><details class="opt"><summary>データの出典・ご注意</summary>
 バスのデータ：北海道オープンデータ（HODA）公開の札幌圏GTFS（北海道中央バス・じょうてつ・札幌ばんけい／CC-BY-4.0）を加工して作成。<span id="feedinfo"></span><br>
-市電の時刻：札幌市交通事業振興公社の公式停留場時刻表（2026年12月1日改正）から作成。到着時刻は隣の停留場の時刻表をつないだ推定（頃）。運賃は大人230円（均一）。<br>
+地下鉄・JR：駅の位置はOpenStreetMap。公式の時刻表ではなく「間隔運転（地下鉄6〜7分・JR12〜20分ごと）」を仮定した目安で、運賃も距離からの概算です。自転車は時速12km・直線距離の1.25倍で計算（信号待ち等は含みません）。<br>市電の時刻：札幌市交通事業振興公社の公式停留場時刻表（2026年12月1日改正）から作成。到着時刻は隣の停留場の時刻表をつないだ推定（頃）。運賃は大人230円（均一）。<br>
 停留場の位置：OpenStreetMap（© OpenStreetMap contributors, ODbL）。住所検索：国土地理院 住所検索API。ホテル名などの検索：Nominatim（OSM）。<br>
 停留所名の📍をタップすると Google マップで位置が開きます。所要時間は時刻表どおりの運行を前提にした目安で、遅れ・運休は反映しません。徒歩は直線距離の1.25倍を分速80mで計算。地下鉄・JRは対象外。この画面は試作です。
 </details></footer>
@@ -147,21 +147,26 @@ footer details.opt>summary{color:#6b7280;font-weight:600}
 
 <script>
 /*CORE-BEGIN*/
-const WALK_MPM=80, DETOUR=1.25, MAXWALK_M=1000, BASEWALK_M=640, XFER_M=250, XFER_BUF=2, MAXACC=24, EXTWALK_M=1500;
+const WALK_MPM=80, DETOUR=1.25, MAXWALK_M=1000, BASEWALK_M=640, XFER_M=250, XFER_BUF=2, MAXACC=24, EXTWALK_M=1500, BIKE_MPM=200;
 function hav(la1,lo1,la2,lo2){const R=6371000,p=Math.PI/180;const a=Math.sin((la2-la1)*p/2)**2+Math.cos(la1*p)*Math.cos(la2*p)*Math.sin((lo2-lo1)*p/2)**2;return 2*R*Math.asin(Math.sqrt(a));}
 function walkMin(m){return Math.max(1,Math.ceil(m*DETOUR/WALK_MPM));}
 function fmt(m){const d=m>=1440;m=((m%1440)+1440)%1440;return String(Math.floor(m/60)).padStart(2,'0')+':'+String(m%60).padStart(2,'0')+(d?'(翌)':'');}
 
-function buildModel(bus,tram){
+function buildModel(bus,tram,rail){
   const M={bus,tram,stops:[],pats:[],byStop:[],hol:new Set(),
-    agNames:bus.ag.concat(['札幌市電']),zm:[]};
+    agNames:bus.ag.concat(['札幌市電','地下鉄','JR']),zm:[]};
   bus.stops.forEach(s=>M.stops.push({n:s[0],la:s[1],lo:s[2],ag:s[3],z:s[4],pf:s[5],tram:false}));
   tram.stops.forEach(s=>M.stops.push({n:s[0],la:s[1],lo:s[2],ag:bus.ag.length,z:-1,pf:'',tram:true}));
   const nb=bus.stops.length;
   bus.pat.forEach(p=>M.pats.push({ag:bus.routes[p.r][1],name:bus.routes[p.r][0],h:p.h,s:p.s,o:p.o,
     pu:new Set(p.pu),dr:new Set(p.do),t:p.t,tram:false}));
   tram.pat.forEach(p=>M.pats.push({ag:bus.ag.length,name:'市電 '+(p.l==='in'?'内回り':'外回り'),h:'',
-    s:p.s.map(i=>nb+i),o:p.o,pu:new Set(),dr:new Set(),t:p.t.map(x=>[1000+x[0],x[1]]),tram:true}));
+    s:p.s.map(i=>nb+i),o:p.o,pu:new Set(),dr:new Set(),t:p.t.map(x=>[1000+x[0],x[1]]),tram:true,est:true}));
+  if(rail){const rb=M.stops.length;
+    rail.stops.forEach(s=>M.stops.push({n:s[0],la:s[1],lo:s[2],ag:bus.ag.length+1,z:-1,pf:'',tram:false,rail:true}));
+    const RC={N:'#16a34a',T:'#ea580c',H:'#0284c7',JH:'#15803d',JC:'#15803d',JG:'#15803d'};
+    rail.pat.forEach(p=>M.pats.push({ag:bus.ag.length+(p.kind==='sub'?1:2),name:p.n,h:p.h,s:p.s.map(i=>rb+i),o:p.o,c:p.c,
+      pu:new Set(),dr:new Set(),t:p.t,tram:false,rail:true,k:p.k,kind:p.kind,col:RC[p.k],est:true}));}
   M.stops.forEach(()=>M.byStop.push([]));
   M.pats.forEach((p,pi)=>p.s.forEach((s,pos)=>M.byStop[s].push([pi,pos])));
   bus.zones.forEach(z=>{const bin=atob(z.m);const u=new Uint8Array(bin.length);for(let i=0;i<bin.length;i++)u[i]=bin.charCodeAt(i);M.zm.push({u,n:Math.round(Math.sqrt(u.length))});});
@@ -170,7 +175,7 @@ function buildModel(bus,tram){
   const cell=new Map();M.stops.forEach((s,i)=>{const k=Math.floor(s.la*200)+','+Math.floor(s.lo*200);if(!cell.has(k))cell.set(k,[]);cell.get(k).push(i);});
   M.stops.forEach((s,i)=>{const a=Math.floor(s.la*200),b=Math.floor(s.lo*200);
     for(let x=a-1;x<=a+1;x++)for(let y=b-1;y<=b+1;y++){const l=cell.get(x+','+y);if(!l)continue;
-      for(const j of l){if(j===i)continue;const m=hav(s.la,s.lo,M.stops[j].la,M.stops[j].lo);if(m<=XFER_M)M.nb[i].push([j,m]);}}});
+      for(const j of l){if(j===i)continue;const m=hav(s.la,s.lo,M.stops[j].la,M.stops[j].lo);if(m<=((s.rail||M.stops[j].rail)?400:XFER_M))M.nb[i].push([j,m]);}}});
   // 休日（バスGTFSの休日系カレンダーが追加する平日）
   bus.svc.forEach(s=>{if(s.d.slice(0,5).every(v=>v===0))s.x.forEach(([d,t])=>{if(t===1){const dt=new Date(+d.slice(0,4),+d.slice(4,6)-1,+d.slice(6,8));const w=dt.getDay();if(w>=1&&w<=5)M.hol.add(d);}});});
   return M;
@@ -201,6 +206,9 @@ function firstTrip(starts,off,ready){ // starts[k]+off>=ready の最小k
 }
 function fareOf(M,leg){
   const p=M.pats[leg.pi];if(p.tram)return 230;
+  if(p.rail){const km=(p.c[leg.j]-p.c[leg.i])/1000;
+    if(p.kind==='sub')return km<=3?210:km<=6?260:km<=10?300:340; // 地下鉄(目安)
+    return km<=3?210:km<=6?260:km<=10?340:km<=15?430:km<=20?520:km<=25?600:680;} // JR(目安)
   const z=M.zm[p.ag];if(!z)return null;
   const a=M.stops[p.s[leg.i]].z,b=M.stops[p.s[leg.j]].z;
   const v=z.u[a*z.n+b];return v?v*10:null;
@@ -234,6 +242,7 @@ function searchOnce(M,ctx,O,D,tStart,sink,ext){
         for(const [pi,pos] of M.byStop[y]){
           if(pi===r1.leg.pi)continue;
           if(M.pats[pi].tram&&M.pats[r1.leg.pi].tram)continue; // 市電どうしの乗換は不要
+          if(M.pats[pi].rail&&M.pats[pi].k===M.pats[r1.leg.pi].k)continue;
           const l=egPos.get(pi);if(!l)continue;
           const p=M.pats[pi];if(p.pu.has(pos))continue;
           const st=ctx.starts(pi);const k=firstTrip(st,p.o[pos],ready2);if(k<0)continue;const start=st[k];
@@ -247,9 +256,10 @@ function searchOnce(M,ctx,O,D,tStart,sink,ext){
   // 徒歩のみ
   const dd=hav(O.la,O.lo,D.la,D.lo);
   if(dd<=2500){const w=walkMin(dd);if(tStart+w>=0)add(sink,M,{o:O,d:D,a:-1,w0:w,legs:[],xw:[],b:-1,w1:0,walkOnly:true,tStart});}
+  if(dd>600&&dd<=9000){const w=Math.max(1,Math.ceil(dd*DETOUR/BIKE_MPM));if(tStart+w>=0)add(sink,M,{o:O,d:D,a:-1,w0:w,legs:[],xw:[],b:-1,w1:0,walkOnly:true,bike:true,tStart});}
 }
 function add(sink,M,j){
-  if(j.walkOnly){j.leave=j.tStart;j.arrive=j.tStart+j.w0;j.fare=0;j.sig='walk|'+j.o.name+'|'+j.d.name+'|'+j.tStart;}
+  if(j.walkOnly){j.leave=j.tStart;j.arrive=j.tStart+j.w0;j.fare=0;j.sig=(j.bike?'bike|':'walk|')+j.o.name+'|'+j.d.name+'|'+j.tStart;}
   else{
     const f=j.legs[0],l=j.legs[j.legs.length-1];
     const dep=f.start+M.pats[f.pi].o[f.i];j.leave=dep-j.w0;
@@ -310,7 +320,7 @@ function runSearch(M,iso,dia,Os,Ds,hhmm,mode){
   let all=[...sink.values()];
   if(mode==='arr')all=all.filter(j=>j.arrive<=T&&j.leave>=0);
   all.forEach(j=>{j.wt=waitTotal(M,j);});
-  const wk=all.filter(j=>j.walkOnly),tr=all.filter(j=>!j.walkOnly&&!j.ext),ex=all.filter(j=>j.ext);
+  const wk=all.filter(j=>j.walkOnly&&!j.bike),bk=all.filter(j=>j.bike),tr=all.filter(j=>!j.walkOnly&&!j.ext),ex=all.filter(j=>j.ext);
   let list=mode==='dep'?pickDepart(tr):pickArrive(tr);
   // 乗り継ぎ案があるとき：片側を長めに歩いて乗換なしにする案を1つ足す（乗換を減らす目的）
   if(list.some(j=>j.legs.length>=2)&&!list.some(j=>j.legs.length===1)){
@@ -319,6 +329,19 @@ function runSearch(M,iso,dia,Os,Ds,hhmm,mode){
     if(okx.length){okx.sort((a,b)=>mode==='dep'?(a.arrive-b.arrive||walkTotal(a)-walkTotal(b)):(b.leave-a.leave||walkTotal(a)-walkTotal(b)));
       const x=okx[0];x.tags=['乗換なし・徒歩多め'];list.push(x);list.sort((a,b)=>mode==='dep'?(a.arrive-b.arrive):(b.leave-a.leave));}
   }
+  // 手段の違う案を揃える：鉄道(地下鉄・JR)を使う最速／バス・市電だけの最速／自転車
+  {const better=(a,b)=>mode==='dep'?(a.arrive-b.arrive||walkTotal(a)-walkTotal(b)):(b.leave-a.leave||walkTotal(a)-walkTotal(b));
+   const hasRail=j=>j.legs.some(g=>M.pats[g.pi].rail), noRail=j=>!hasRail(j);
+   const ref=list.filter(j=>j.legs.length)[0]||null;
+   const near=j=>!ref||(mode==='dep'?j.arrive<=ref.arrive+30:j.leave>=ref.leave-30);
+   const addBest=(pool,tag)=>{const c=pool.filter(j=>j.legs.length&&near(j)).sort(better)[0];if(!c)return;if(list.includes(c)){(c.tags=c.tags||[]).includes(tag)||c.tags.push(tag);return;}c.tags=(c.tags||[]).concat([tag]);list.push(c);};
+   if(!list.some(hasRail))addBest(tr.filter(hasRail),'地下鉄・JR');
+   else{const r=tr.filter(hasRail).filter(j=>j.legs.length&&near(j)).sort(better)[0];if(r&&list.includes(r)){r.tags=r.tags||[];if(!r.tags.includes('地下鉄・JR'))r.tags.push('地下鉄・JR');}}
+   if(!list.some(noRail))addBest(tr.filter(noRail),'バス・市電');
+   if(bk.length){const b=[...bk].sort((a,b)=>mode==='dep'?(a.arrive-b.arrive):(b.leave-a.leave))[0];
+     if(!ref||(mode==='dep'?b.arrive<=ref.arrive+20:b.leave>=ref.leave-20)){b.tags=['自転車'];list.push(b);}}
+   while(list.length>6){let k=-1;for(let i=list.length-1;i>=0;i--)if(!(list[i].tags||[]).length){k=i;break;}if(k<0)break;list.splice(k,1);}
+   list.sort((a,b)=>mode==='dep'?(a.arrive-b.arrive):(b.leave-a.leave));}
   // 徒歩のみは「20分以内」か、乗れる便が無いときだけ出す
   const w=wk.sort((a,b)=>a.w0-b.w0||b.leave-a.leave)[0];
   if(w&&(w.w0<=20||!list.length)){w.tags=['徒歩のみ'];list.push(w);list.sort((a,b)=>mode==='dep'?(a.arrive-b.arrive):(b.leave-a.leave));}
@@ -328,6 +351,7 @@ function runSearch(M,iso,dia,Os,Ds,hhmm,mode){
 
 // ===== 画面 =====
 const COL=['#16a34a','#2563eb','#ea580c','#dc2626'];
+const colOf=p=>p.col||COL[Math.min(p.ag,3)];
 const BASES={'バイヤード':{la:43.065453,lo:141.33876},'ビッグスロット北五条店':{la:43.064674,lo:141.330887}};
 const BOTH='両拠点（バイヤード・ビッグスロット）';
 const LAND={'すすきの':{la:43.0554,lo:141.3534},'札幌駅':{la:43.06866,lo:141.35079},'大通公園':{la:43.0599,lo:141.34751}};
@@ -427,8 +451,8 @@ $('date').onchange=$('dia').onchange=updDia;
 
 async function init(){
   try{
-    const [b,t]=await Promise.all([fetch('bus.json').then(r=>r.json()),fetch('tram.json').then(r=>r.json())]);
-    M=buildModel(b,t);$('go').disabled=false;updDia();
+    const [b,t,rl]=await Promise.all([fetch('bus.json').then(r=>r.json()),fetch('tram.json').then(r=>r.json()),fetch('rail.json').then(r=>r.json()).catch(()=>null)]);
+    M=buildModel(b,t,rl);$('go').disabled=false;updDia();
     const fe=b.feed;$('feedinfo').textContent='バスデータ有効期間：'+Object.values(fe)[0].start+'〜'+Object.values(fe)[0].end+'（'+Object.values(fe)[0].publisher+'作成）。';
     resolveBox('o');
     // APPからのリンク用：?to=場所&date=YYYY-MM-DD&time=HH:MM&dir=go|back（予約はURLに入れない・場所と時刻のみ）
@@ -448,38 +472,39 @@ async function init(){
 function money(v){return v===null?'運賃不明':'¥'+v.toLocaleString();}
 function renderJ(j){
   const o=j.o.name,d=j.d.name;
-  const tags=(j.tags||[]).map(t=>'<span class="badge '+({'最速':'b-fast','最安':'b-cheap','乗換少':'b-easy','歩き最少':'b-easy','待ち最少':'b-easy','最遅出発':'b-late','徒歩のみ':'b-easy'}[t]||'')+'">'+t+'</span>').join(' ');
+  const tags=(j.tags||[]).map(t=>'<span class="badge '+({'最速':'b-fast','最安':'b-cheap','乗換少':'b-easy','歩き最少':'b-easy','待ち最少':'b-easy','地下鉄・JR':'b-easy','バス・市電':'b-easy','自転車':'b-easy','最遅出発':'b-late','徒歩のみ':'b-easy'}[t]||'')+'">'+t+'</span>').join(' ');
   const dur=j.arrive-j.leave;
   const nt=j.legs.length?Math.max(0,j.legs.length-1):0;
   const rideTram=j.legs.some(g=>M.pats[g.pi].tram);
-  const approx=(j.legs.length&&M.pats[j.legs[j.legs.length-1].pi].tram)?'頃':'';
+  const approx=(j.legs.length&&M.pats[j.legs[j.legs.length-1].pi].est)?'頃':'';
+  const wl=j.bike?'自転車':'徒歩';
   const segs=[];
   if(j.legs.length){
     segs.push({k:'w',m:j.w0,t:'徒歩'+j.w0});
     {const g0=j.legs[0],p0=M.pats[g0.pi];const w=g0.start+p0.o[g0.i]-(j.leave+j.w0);if(w>=1)segs.push({k:'q',m:w,t:w>=4?'待'+w:''});}
-    j.legs.forEach((g,idx)=>{const p=M.pats[g.pi],c=COL[Math.min(p.ag,3)];const dep=g.start+p.o[g.i],arr=g.start+p.o[g.j];
-      segs.push({k:'r',m:arr-dep,c:c,t:p.tram?'市電':String(p.name).split(/[・\s]/)[0]});
+    j.legs.forEach((g,idx)=>{const p=M.pats[g.pi],c=colOf(p);const dep=g.start+p.o[g.i],arr=g.start+p.o[g.j];
+      segs.push({k:'r',m:arr-dep,c:c,t:p.tram?'市電':p.rail?String(p.name).replace('地下鉄','').replace('JR',''):String(p.name).split(/[・\s]/)[0]});
       if(idx<j.legs.length-1){const nx=j.legs[idx+1];const xw=j.xw[idx];const nw=nx.start+M.pats[nx.pi].o[nx.i]-(arr+xw);
         if(xw)segs.push({k:'w',m:xw,t:''});if(nw>=1)segs.push({k:'q',m:nw,t:nw>=4?'待'+nw:''});}});
     segs.push({k:'w',m:j.w1,t:'徒歩'+j.w1});
-  }else segs.push({k:'w',m:j.w0,t:'徒歩'+j.w0+'分'});
+  }else segs.push({k:'w',m:j.w0,t:wl+j.w0+'分'});
   const bar='<div class="bar2">'+segs.map(x=>'<i class="'+(x.k==='r'?'':x.k)+'" style="flex:'+Math.max(x.m,1)+' 1 0;'+(x.k==='r'?'background:'+x.c:'')+'">'+esc(x.t)+'</i>').join('')+'</div>';
   let h='<div class="card"><div class="sum"><div class="r1"><span class="tm">'+fmt(j.leave)+' → '+fmt(j.arrive)+approx+'</span><span class="meta"><span class="dur">'+dur+'分</span><span class="fare">'+(j.legs.length?money(j.fare):'¥0')+'</span></span></div>'
     +(tags?'<div class="tags">'+tags+'</div>':'')+bar
-    +'<div class="sub">'+(j.legs.length?'乗換'+nt+'回・歩き計'+walkTotal(j)+'分・待ち計'+(j.wt||0)+'分':'徒歩のみ')+'</div></div>'
+    +'<div class="sub">'+(j.legs.length?'乗換'+nt+'回・歩き計'+walkTotal(j)+'分・待ち計'+(j.wt||0)+'分':(j.bike?'自転車のみ（時速12km・信号待ち等は含まない目安）':'徒歩のみ'))+'</div></div>'
     +'<details class="dt"><summary>詳しい経路</summary><div class="tl">';
   h+=stRow(fmt(j.leave),'#9ca3af',esc(o)+'を出発');
-  if(!j.legs.length){h+=walkRow('徒歩 '+j.w0+'分',esc(o)+' → '+esc(d));h+=stRow(fmt(j.arrive),'#9ca3af',esc(d)+' 到着');}
+  if(!j.legs.length){h+=walkRow((j.bike?'自転車 ':'徒歩 ')+j.w0+'分',esc(o)+' → '+esc(d));h+=stRow(fmt(j.arrive),'#9ca3af',esc(d)+' 到着');}
   else{
     const sn=(g,k)=>gl(M.pats[g.pi].s[k]);
     {const g0=j.legs[0],p0=M.pats[g0.pi];const w=g0.start+p0.o[g0.i]-(j.leave+j.w0);
     h+=walkRow('徒歩 '+j.w0+'分',gl(p0.s[g0.i])+(w>=1?'　<b style="color:'+(w>=10?'#b91c1c':'#92400e')+'">待ち'+w+'分</b>':''));}
     j.legs.forEach((g,idx)=>{
-      const p=M.pats[g.pi],c=COL[Math.min(p.ag,3)];
+      const p=M.pats[g.pi],c=colOf(p);
       const dep=g.start+p.o[g.i],arr=g.start+p.o[g.j];
       h+=stRow(fmt(dep),c,sn(g,g.i)+' 発');
-      h+='<div class="leg"><div></div><div class="bar" style="--c:'+c+'"></div><div class="txt"><span class="line" style="background:'+c+'">'+esc(p.name)+'</span>'+(p.h?esc(p.h)+'行き':'')+'<div class="mini">'+esc(M.agNames[p.ag])+'・'+(g.j-g.i)+'区間・'+(arr-dep)+'分・'+money(fareOf(M,g))+(p.tram?'・到着は推定':'')+'</div></div></div>';
-      h+=stRow(fmt(arr)+(p.tram?'頃':''),c,sn(g,g.j)+' 着');
+      h+='<div class="leg"><div></div><div class="bar" style="--c:'+c+'"></div><div class="txt"><span class="line" style="background:'+c+'">'+esc(p.name)+'</span>'+(p.h?esc(p.h)+'行き':'')+'<div class="mini">'+esc(M.agNames[p.ag])+'・'+(g.j-g.i)+'区間・'+(arr-dep)+'分・'+money(fareOf(M,g))+(p.est?(p.rail?'・時刻は間隔運転を仮定した目安':'・到着は推定'):'')+'</div></div></div>';
+      h+=stRow(fmt(arr)+(p.est?'頃':''),c,sn(g,g.j)+' 着');
       if(idx<j.legs.length-1){const nx=j.legs[idx+1];const xw=j.xw[idx];const aw=g.start+p.o[g.j],nw=nx.start+M.pats[nx.pi].o[nx.i]-(aw+xw);h+=walkRow(xw?'乗換 徒歩'+xw+'分':'乗換（同じ停留場）',gl(M.pats[nx.pi].s[nx.i])+(nw>=1?'　<b style="color:'+(nw>=10?'#b91c1c':'#92400e')+'">待ち'+nw+'分</b>':''));}
     });
     const l=j.legs[j.legs.length-1];
