@@ -89,6 +89,25 @@ i = s.index('  async function planDailyRates(')
 j = s.index('  // ===== 車両別損益')
 s = s[:i] + s[j:]
 
+
+# ===== 協力会社車の原価（オーナー 12/04「ok」）：DB が返す pcost（協力費＝1日×返却月の予約日数・APP 配車表と同じ）を原価に足す。札幌だけ値がある =====
+rep('(S[x.code]=S[x.code]||{})[x.ym]={sales:+x.sales||0,days:+x.days||0,n:+x.n||0};', '(S[x.code]=S[x.code]||{})[x.ym]={sales:+x.sales||0,days:+x.days||0,n:+x.n||0,pcost:+x.pcost||0};')
+rep("const s=(S[v.code]||{})[m]||{sales:0,days:0,n:0},fr=(inFleet[v.code]||{})[m]||0,on=fr>0,cost=on?Math.round(((+v.lease_monthly||0)+(+v.insurance_annual||0))*fr):0;",
+    "const s=(S[v.code]||{})[m]||{sales:0,days:0,n:0,pcost:0},fr=(inFleet[v.code]||{})[m]||0,on=fr>0,cost=(on?Math.round(((+v.lease_monthly||0)+(+v.insurance_annual||0))*fr):0)+(s.pcost||0);")
+rep("if(mm){mm.n+=+x.n||0;mm.sales+=+x.sales||0;}", "if(mm){mm.n+=+x.n||0;mm.sales+=+x.sales||0;mm.cost+=+x.pcost||0;}")
+rep('["売上高","auto"],["売上原価","man"],', '["売上高","auto"],["売上原価","mix",[]],')
+rep('const [mtg,d]=await Promise.all([MTGH2(),view()]); setCostGroups(d);',
+    'const [mtg,d,vp]=await Promise.all([MTGH2(),view(),sb.rpc("store_vehicle_pl_view",{p_key:VIEW_KEY,p_store:STORE,p_from:"2026-04-01"})]); setCostGroups(d);\n    if(vp.error)throw vp.error;   // 読めない時は協力費0のPLを黙って出さない\n    const PC={};(vp.data||[]).forEach(x=>{if(+x.pcost>0)PC[x.ym]=(PC[x.ym]||0)+(+x.pcost);});')
+rep("return {sales:(mtg&&mtg.data)||{},gen:mtg&&mtg.generated,fee:SP,A:acctAgg(acct),V,MAN,manRows:man};",
+    "return {sales:(mtg&&mtg.data)||{},gen:mtg&&mtg.generated,fee:SP,A:acctAgg(acct),V,MAN,manRows:man,PC};")
+rep('    o["粗利"]=o["売上高"]-o["売上原価"];', '    {const pc=Math.round((D.PC&&D.PC[ym])||0);if(pc){auto["売上原価"]=(auto["売上原価"]||0)+pc;o["売上原価"]+=pc;}}\n    o["粗利"]=o["売上高"]-o["売上原価"];')
+rep("・手入力＝store_pl_manual。'+(PL_UNK.size", "・手入力＝store_pl_manual。'+(STORE===\"spk\"?'売上原価の自動分＝協力会社車の協力費（1日の協力費×返却月の予約日数）。協力費の支払いを出納帳・カードにも入れると二重になります（外注費などに入る）。':'')+(PL_UNK.size")
+# 増車候補：協力会社車のいるクラスは原価の形が違うので判定しない
+rep("const rpd=rdays?sales/rdays:null, cost=cars.length?cars.reduce((s,v)=>s+monthlyOf(v),0)/cars.length:null;",
+    "const pcar=cars.some(v=>v.partner), rpd=rdays?sales/rdays:null, cost=(cars.length&&!pcar)?cars.reduce((s,v)=>s+monthlyOf(v),0)/cars.length:null;   ")
+
+rep('why.push(gp==null?"単価かコストが不明":', 'why.push(gp==null?(pcar?"協力会社車がいるクラスは判定しない（原価が1日いくらの協力費のため）":"単価かコストが不明"):')
+rep('else if(av<P.minAv){lv="na";', 'else if(pcar){lv="na";why.push("協力会社車がいるクラスは判定しない（原価が1日いくらの協力費のため）");}\n      else if(av<P.minAv){lv="na";')
 left = [m.group(0) for m in re.finditer(r'bt_[a-z_0-9]+|BUDDICA|tourism', s)]
 open(dst, "w", encoding="utf-8").write(s)
 print("残り:", sorted(set(left)))

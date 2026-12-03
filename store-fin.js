@@ -141,7 +141,7 @@ window.FIN=(function(){
   // 行：[科目, 種類, 会計の科目]。種類 auto＝自動のみ（手入力なし）／mix＝会計・カードの集計＋手入力／man＝手入力のみ（空欄＝未入力）／calc＝計算行
   //   車検・点検・保険・リースは②の車両リストの数字（その月の稼働車）。会計の「車検費・点検費・保険料」は②と重なるので足さない（店舗支出タブには出る）
   const PL=[
-    ["売上高","auto"],["売上原価","man"],["粗利","calc"],
+    ["売上高","auto"],["売上原価","mix",[]],["粗利","calc"],
     ["給与手当","mix",["給与手当"]],["賞与","man"],["賞与引当金繰入額","man"],["業務委託費（内部）","man"],["業務委託費（外部）","man"],
     ["法定福利費","man"],["福利厚生費","man"],["外注費","mix",["外注費"]],["旅費交通費","mix",["旅費交通費"]],["調査費","man"],["通信費","mix",["通信費"]],
     ["交際費","man"],["会議費","man"],["減価償却費","man"],["地代家賃","mix",["駐車場代"]],["水道光熱費","mix",["水道光熱費"]],["広告宣伝費","mix",["広告宣伝費"]],
@@ -198,11 +198,13 @@ window.FIN=(function(){
   const FEE_H=0.18, OTA_CH=new Set(["じゃらん","楽天","SKYTICKET","レンタカー.COM","RC","J","R","S","O","A","G","TBR","たびらい","エアトリ","GOGOOUT"]), DIRECT_CH=new Set(["自社HP","直予約","SP(スタッフ)","KEYDROP","HANDYMAN","HP","DIRECT","SP",""]), PL_UNK=new Set();   // OTA手数料：OTA 売上×18%（APP の損益と同じ許可リスト J・R・S・O・RC・G＋エアトリ A・たびらい）。mtg_h2 のチャネル名を大文字で照合。どちらにも無いチャネルは手数料に入れず PL に名前を出す
   let PLD=null, PL_FY=null;
   async function loadPL(){
-    const [mtg,d]=await Promise.all([MTGH2(),view()]); setCostGroups(d);
+    const [mtg,d,vp]=await Promise.all([MTGH2(),view(),sb.rpc("store_vehicle_pl_view",{p_key:VIEW_KEY,p_store:STORE,p_from:"2026-04-01"})]); setCostGroups(d);
+    if(vp.error)throw vp.error;   // 読めない時は協力費0のPLを黙って出さない
+    const PC={};(vp.data||[]).forEach(x=>{if(+x.pcost>0)PC[x.ym]=(PC[x.ym]||0)+(+x.pcost);});
     const acct=d.acct||[], V=vehOf(d), man=d.manual||[];
     const SP={};PL_UNK.clear();Object.entries((mtg&&mtg.data)||{}).forEach(([m,o])=>{if(!/^\d{4}-\d{2}$/.test(m))return;let r=0;Object.entries((o&&o.chan)||{}).forEach(([c,x])=>{const k=String(c||"").trim().toUpperCase();if(OTA_CH.has(k))r+=(+(x&&x.r)||0);else if(!DIRECT_CH.has(k))PL_UNK.add(c);});SP[m]=r*FEE_H;});
     const MAN={}; man.forEach(r=>{if(r.amount!=null)MAN[r.id]=+r.amount;});
-    return {sales:(mtg&&mtg.data)||{},gen:mtg&&mtg.generated,fee:SP,A:acctAgg(acct),V,MAN,manRows:man};
+    return {sales:(mtg&&mtg.data)||{},gen:mtg&&mtg.generated,fee:SP,A:acctAgg(acct),V,MAN,manRows:man,PC};
   }
   // 稼働フラグの記録が始まる前の月（開店前）は車両費を出さない。記録が終わった先の月は今の車で見込む
   function vehCost(V,ym){const s={lease:0,ins:0,shaken:0,tenken:0};const k0=Object.keys(V.K).sort()[0];if(!k0||ym<k0)return s;fleetOf(V,ym).forEach(v=>{if(!isAct(V,ym,v.code))return;const p=costParts(v);s.lease+=p.lease;s.ins+=p.ins;s.shaken+=p.shaken;s.tenken+=p.tenken;});return s;}
@@ -217,6 +219,7 @@ window.FIN=(function(){
         if(a===SAL)salNames(D).forEach(n=>{const v=mn(SAL+"/"+n)||0;o[SAL+"/"+n]=v;o[a]+=v;});}
       else if(k==="man"){o[a]=mn(a)||0;}
     });
+    {const pc=Math.round((D.PC&&D.PC[ym])||0);if(pc){auto["売上原価"]=(auto["売上原価"]||0)+pc;o["売上原価"]+=pc;}}
     o["粗利"]=o["売上高"]-o["売上原価"];
     o["販管費合計"]=PL.filter(([a,k])=>k!=="calc"&&a!=="売上高"&&a!=="売上原価").reduce((s,[a])=>s+(o[a]||0),0);
     o["営業利益"]=o["粗利"]-o["販管費合計"];
@@ -282,7 +285,7 @@ window.FIN=(function(){
       h+='<tr class="tot fn-cost-group"><th>'+plCostBadge(group)+' 合計</th>'
         +monthly.map(n=>'<td>'+num(n)+'</td>').join('')+'<td class="b">'+num(total)+'</td></tr>';
     }
-    h+='</tbody></table></div><div class="fn-note">出所：売上・OTA手数料＝'+STORE+'_mtg_h2（'+esc(PLD.gen||'')+'）・会計＝'+STORE+'_accounting・車両＝車両マスタ×稼働フラグ・手入力＝store_pl_manual。'+(PL_UNK.size?'⚠️ OTAか直販か決まっていないチャネル（手数料に入れていません）：'+esc([...PL_UNK].join('・'))+'。':'')+'車両の金額は今の登録値で各月を計算します。'
+    h+='</tbody></table></div><div class="fn-note">出所：売上・OTA手数料＝'+STORE+'_mtg_h2（'+esc(PLD.gen||'')+'）・会計＝'+STORE+'_accounting・車両＝車両マスタ×稼働フラグ・手入力＝store_pl_manual。'+(STORE==="spk"?'売上原価の自動分＝協力会社車の協力費（1日の協力費×返却月の予約日数）。協力費の支払いを出納帳・カードにも入れると二重になります（外注費などに入る）。':'')+(PL_UNK.size?'⚠️ OTAか直販か決まっていないチャネル（手数料に入れていません）：'+esc([...PL_UNK].join('・'))+'。':'')+'車両の金額は今の登録値で各月を計算します。'
       +'</div>'+reconHtml(M,R);
     body.innerHTML=h;
     $("plFy").onchange=e=>{PL_FY=+e.target.value;renderPL();};
@@ -402,12 +405,12 @@ window.FIN=(function(){
   function renderVPL(V,rows){
     const body=$("finVPL"), now=ymNow(), months=[];
     for(let m=VPL_FROM;m<=now;m=addYm(m,1))months.push(m);
-    const S={}; rows.forEach(x=>{(S[x.code]=S[x.code]||{})[x.ym]={sales:+x.sales||0,days:+x.days||0,n:+x.n||0};});
+    const S={}; rows.forEach(x=>{(S[x.code]=S[x.code]||{})[x.ym]={sales:+x.sales||0,days:+x.days||0,n:+x.n||0,pcost:+x.pcost||0};});
     const inFleet={}; months.forEach(m=>fleetOf(V,m).forEach(v=>{const f=opFrac(v,m); if(f>0)(inFleet[v.code]=inFleet[v.code]||{})[m]=f;}));
     const cls=new Set(V.classes.map(c=>c.id));
     // 対象＝期間中に配車表に出た車＋売上のある車（クラス表にあるクラスの車）
     const list=V.vs.filter(v=>cls.has(v.type)&&(inFleet[v.code]||months.some(m=>S[v.code]&&S[v.code][m])));
-    const cell=(v,m)=>{const s=(S[v.code]||{})[m]||{sales:0,days:0,n:0},fr=(inFleet[v.code]||{})[m]||0,on=fr>0,cost=on?Math.round(((+v.lease_monthly||0)+(+v.insurance_annual||0))*fr):0;return {days:s.days,sales:s.sales,cost,gp:s.sales-cost,on};};
+    const cell=(v,m)=>{const s=(S[v.code]||{})[m]||{sales:0,days:0,n:0,pcost:0},fr=(inFleet[v.code]||{})[m]||0,on=fr>0,cost=(on?Math.round(((+v.lease_monthly||0)+(+v.insurance_annual||0))*fr):0)+(s.pcost||0);return {days:s.days,sales:s.sales,cost,gp:s.sales-cost,on};};
     const zero=()=>({days:0,sales:0,cost:0,gp:0});
     const add=(a,b)=>{a.days+=b.days;a.sales+=b.sales;a.cost+=b.cost;a.gp+=b.gp;return a;};
     const sumOf=(vs,m)=>vs.reduce((a,v)=>add(a,cell(v,m)),zero());
@@ -460,7 +463,7 @@ window.FIN=(function(){
         if(f<1)x.adj+=Math.round(dimOf(m)*(1-f));});   // 稼働開始日より前の日は台数・原価・稼働可能日から除く（日割り）
       const u=(mtg[m]&&mtg[m].util)||{}; Object.keys(u).forEach(k=>{const x=C[k]&&C[k].m[m];if(x){x.rd+=+u[k].rd||0;x.ad+=+u[k].ad||0;}});
       Object.values(C).forEach(o=>{const x=o.m[m];x.ad=Math.max(0,x.ad-x.adj);});});
-    rows.forEach(x=>{const v=vt[x.code],c=v&&C[v.type],mm=c&&c.m[x.ym];if(mm){mm.n+=+x.n||0;mm.sales+=+x.sales||0;}});
+    rows.forEach(x=>{const v=vt[x.code],c=v&&C[v.type],mm=c&&c.m[x.ym];if(mm){mm.n+=+x.n||0;mm.sales+=+x.sales||0;mm.cost+=+x.pcost||0;}});
     // 期間の合計と平均
     const L=Object.values(C).map(o=>{const t=months.reduce((a,m)=>{const x=o.m[m];a.carM+=x.eq;a.n+=x.n;a.sales+=x.sales;a.cost+=x.cost;a.rd+=x.rd;a.ad+=x.ad;return a;},{carM:0,n:0,sales:0,cost:0,rd:0,ad:0});
       t.gp=t.sales-t.cost; t.cars=o.m[now].cars||o.m[months[months.length-1]].cars; t.util=t.ad?t.rd/t.ad:null; t.unit=t.n?t.sales/t.n:null;
@@ -526,20 +529,21 @@ window.FIN=(function(){
       const av=sum(P1,'av',()=>1), rt=sum(P1,'rt',()=>1), full=sum(P1,'full',()=>1), days=sum(P1,'days',()=>1);
       const fav=sum(F1,'av',()=>1), frt=sum(F1,'rt',()=>1), ffull=sum(F1,'full',()=>1), fdays=sum(F1,'days',()=>1);
       let sales=0, rdays=0; pl.forEach(x=>{const v=vt[x.code];if(v&&v.type===c.id&&x.ym<=now){sales+=+x.sales||0;rdays+=+x.days||0;}});
-      const rpd=rdays?sales/rdays:null, cost=cars.length?cars.reduce((s,v)=>s+monthlyOf(v),0)/cars.length:null;
+      const pcar=cars.some(v=>v.partner), rpd=rdays?sales/rdays:null, cost=(cars.length&&!pcar)?cars.reduce((s,v)=>s+monthlyOf(v),0)/cars.length:null;   
       const u=av?rt/av:null, fr=days?full/days:null, fullM=days?full/days*30:0;
       const addDays=Math.min(30,fullM*P.g/100), addRev=rpd!=null?addDays*rpd*(1-P.fee/100):null;
       const gp=(addRev!=null&&cost!=null)?addRev-cost:null;
       const be=(rpd&&cost!=null)?cost/(rpd*(1-P.fee/100))/(P.g/100):null;   // 損益分岐に必要な満車日数（月あたり）
       let lv,why=[];
       if(!cars.length){lv="na";why.push("今の台数が0台");}
+      else if(pcar){lv="na";why.push("協力会社車がいるクラスは判定しない（原価が1日いくらの協力費のため）");}
       else if(av<P.minAv){lv="na";why.push("実績が少ない（出せる台日 "+av+" ＜ "+P.minAv+"）");}
       else{
         const okU=u>=P.uHi/100, midU=u>=P.uMid/100, okG=gp!=null&&gp>0;
         if(okU&&okG)lv="go";else if((midU&&okG)||(okU&&gp!=null&&gp>-cost*0.3))lv="mid";else lv="no";
         why.push("稼働率 "+Math.round(u*100)+"%"+(okU?"（目安 "+P.uHi+"% 以上）":midU?"（"+P.uMid+"〜"+P.uHi+"%）":"（"+P.uMid+"% 未満）"));
         why.push("満車 "+full+"日／"+days+"日（月あたり "+(Math.round(fullM*10)/10)+"日）");
-        why.push(gp==null?"単価かコストが不明":"増車1台の見込み月粗利 "+yen(gp)+(be!=null?"（黒字に必要な満車日：月 "+(Math.round(be*10)/10)+"日）":""));
+        why.push(gp==null?(pcar?"協力会社車がいるクラスは判定しない（原価が1日いくらの協力費のため）":"単価かコストが不明"):"増車1台の見込み月粗利 "+yen(gp)+(be!=null?"（黒字に必要な満車日：月 "+(Math.round(be*10)/10)+"日）":""));
         if(fdays)why.push("先60日の予約で満車 "+ffull+"日・予約済み稼働率 "+(fav?Math.round(frt/fav*100):0)+"%");
       }
       return {c,cars,av,rt,full,days,u,fr,fullM,rpd,cost,addDays,addRev,gp,be,lv,why,ffull,fdays,fu:fav?frt/fav:null};
