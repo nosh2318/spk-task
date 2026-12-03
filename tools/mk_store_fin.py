@@ -108,6 +108,15 @@ rep("const rpd=rdays?sales/rdays:null, cost=cars.length?cars.reduce((s,v)=>s+mon
 
 rep('why.push(gp==null?"単価かコストが不明":', 'why.push(gp==null?(pcar?"協力会社車がいるクラスは判定しない（原価が1日いくらの協力費のため）":"単価かコストが不明"):')
 rep('else if(av<P.minAv){lv="na";', 'else if(pcar){lv="na";why.push("協力会社車がいるクラスは判定しない（原価が1日いくらの協力費のため）");}\n      else if(av<P.minAv){lv="na";')
+
+# 原価の見出し（札幌は協力費も入る）・クラス名を短く（車両名の末尾の番号を外して重ねない）
+rep("VIEW_KEY=window.STORE_KEY;", 'VIEW_KEY=window.STORE_KEY, COSTL=STORE==="spk"?"リース＋保険＋協力費":"リース＋保険";')
+rep('">リース＋保険</th><th class=', '">\'+COSTL+\'</th><th class=')
+rep('<th>リース＋保険<small>（計）</small>', '<th>\'+COSTL+\'<small>（計）</small>')
+rep('粗利＝売上−（リース＋保険）。月平均粗利', '粗利＝売上−（リース＋保険）。\'+(STORE==="spk"?\'協力会社車は協力費（1日の協力費×返却月の予約日数）も原価に入れます。\':\'\')+\'月平均粗利')
+rep('<b>粗利</b>＝売上−（リース＋保険）。', '<b>粗利</b>＝売上−（リース＋保険）。\'+(STORE==="spk"?\'協力会社車は協力費も原価に入れます。\':\'\')+\'')
+rep("    const vs=d.vehicles||[], classes=d.classes||[], K={};", '    const vs=d.vehicles||[], classes=(d.classes||[]).map(c=>Object.assign({},c,{name:[...new Set(String(c.name||"").split("/").map(x=>x.trim().replace(/[0-9０-９①-⑳\\s]+$/,"")).filter(Boolean))].join("/")})), K={};')
+
 left = [m.group(0) for m in re.finditer(r'bt_[a-z_0-9]+|BUDDICA|tourism', s)]
 open(dst, "w", encoding="utf-8").write(s)
 print("残り:", sorted(set(left)))

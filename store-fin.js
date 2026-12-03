@@ -23,7 +23,7 @@ window.FIN=(function(){
   const costParts=v=>({lease:+v.lease_monthly||0,ins:+v.insurance_annual||0,shaken:(+v.shaken_cost||0)/12,tenken:(+v.tenken_cost||0)/6});
 
   async function session(){try{const {data}=await sb.auth.getSession();return data&&data.session||null;}catch(e){return null;}}
-  const STORE=window.STORE, VIEW_KEY=window.STORE_KEY;   // store_view_keys name='store_console'（ページに書く公開キー＝高松の tourism-public と同じ扱い）
+  const STORE=window.STORE, VIEW_KEY=window.STORE_KEY, COSTL=STORE==="spk"?"リース＋保険＋協力費":"リース＋保険";   // store_view_keys name='store_console'（ページに書く公開キー＝高松の tourism-public と同じ扱い）
   const CAN_EDIT=true;   // ログインなしでも入力できる（書込は関数側で科目・列・金額の範囲を確認）
   async function view(){const {data,error}=await sb.rpc("store_fin_view",{p_key:VIEW_KEY,p_store:STORE});if(error)throw error;return data||{};}
   async function all(make){let out=[],from=0;for(;;){const {data,error}=await make().range(from,from+999);if(error)throw error;out=out.concat(data||[]);if(!data||data.length<1000)break;from+=1000;}return out;}
@@ -31,7 +31,7 @@ window.FIN=(function(){
 
   // ===== 正本の読込 =====
   function vehOf(d){
-    const vs=d.vehicles||[], classes=d.classes||[], K={};
+    const vs=d.vehicles||[], classes=(d.classes||[]).map(c=>Object.assign({},c,{name:[...new Set(String(c.name||"").split("/").map(x=>x.trim().replace(/[0-9０-９①-⑳\s]+$/,"")).filter(Boolean))].join("/")})), K={};
     (d.kpi||[]).forEach(k=>{(K[k.year_month]=K[k.year_month]||{})[k.vehicle_code]=k.active;});
     return {vs,classes,K};
   }
@@ -418,9 +418,9 @@ window.FIN=(function(){
     const tds=c=>'<td class="d">'+(c.days||'<span class="z">0</span>')+'</td><td>'+(c.sales?yen(c.sales):'<span class="z">¥0</span>')+'</td><td>'+(c.cost?yen(c.cost):'<span class="z">¥0</span>')+'</td><td class="b'+(c.gp<0?' neg':'')+'">'+yen(c.gp)+'</td>';
     const ML=m=>(+m.slice(5))+'月';
     const head=first=>'<thead><tr><th rowspan="2">'+first+'</th>'+months.map(m=>'<th colspan="4" class="mh">'+ML(m)+(m===now?'<small>（予約込み）</small>':'')+'</th>').join('')+'<th colspan="4" class="mh g">グロス（'+ML(months[0])+'〜）</th><th rowspan="2" class="mh av">月平均<br>粗利<small>（'+months.length+'か月）</small></th></tr><tr>'
-      +months.concat(["g"]).map(m=>'<th class="sh'+(m==="g"?' g':'')+'">稼働日</th><th class="sh'+(m==="g"?' g':'')+'">売上</th><th class="sh'+(m==="g"?' g':'')+'">リース＋保険</th><th class="sh'+(m==="g"?' g':'')+'">粗利</th>').join('')+'</tr></thead>';
+      +months.concat(["g"]).map(m=>'<th class="sh'+(m==="g"?' g':'')+'">稼働日</th><th class="sh'+(m==="g"?' g':'')+'">売上</th><th class="sh'+(m==="g"?' g':'')+'">'+COSTL+'</th><th class="sh'+(m==="g"?' g':'')+'">粗利</th>').join('')+'</tr></thead>';
     const line=(label,vs,cl)=>'<tr'+(cl?' class="'+cl+'"':'')+'><th class="nm">'+label+'</th>'+months.map(m=>tds(sumOf(vs,m))).join('')+tds(gross(vs)).replace(/<td/g,'<td data-g="1"')+(g=>'<td class="b av'+(g<0?' neg':'')+'">'+yen(g/months.length)+'</td>')(gross(vs).gp)+'</tr>';   // 月平均粗利＝グロス粗利÷表示している月数（オーナー指示 2026-12-03）
-    let h='<div class="fn-note">売上と稼働日数は<b>配車表と同じ数え方</b>です。売上＝その月に<b>返却した</b>予約（キャンセル除く・基本料金＋オプション−割引）。稼働日＝その月の中で貸し出していた日数。リース＋保険＝車両リストの今の月額（リースは税別）を、その月の配車表に出ている車に毎月かけています（配車表の車両マスターに稼働開始日が入っている車は、その月は稼働開始日からの日割り）。粗利＝売上−（リース＋保険）。月平均粗利＝グロスの粗利÷表示している月数（今月を含む）。今月は、これから返却される予約も入った見込みの数字です（配車表の今月の売上と同じ）。</div>';
+    let h='<div class="fn-note">売上と稼働日数は<b>配車表と同じ数え方</b>です。売上＝その月に<b>返却した</b>予約（キャンセル除く・基本料金＋オプション−割引）。稼働日＝その月の中で貸し出していた日数。リース＋保険＝車両リストの今の月額（リースは税別）を、その月の配車表に出ている車に毎月かけています（配車表の車両マスターに稼働開始日が入っている車は、その月は稼働開始日からの日割り）。粗利＝売上−（リース＋保険）。'+(STORE==="spk"?'協力会社車は協力費（1日の協力費×返却月の予約日数）も原価に入れます。':'')+'月平均粗利＝グロスの粗利÷表示している月数（今月を含む）。今月は、これから返却される予約も入った見込みの数字です（配車表の今月の売上と同じ）。</div>';
     // 全体
     h+='<div class="fn-h">全車の合計</div><div class="fn-tw"><table class="fn-t fn-vpl">'+head("")+'<tbody>'
       +["HDM"].map(b=>{const l=list.filter(v=>normBrand(v.brand)===b);return l.length?line(BRL[b]+' <small>'+l.length+'台</small>',l,"sub"):'';}).join('')
@@ -478,10 +478,10 @@ window.FIN=(function(){
     // 集計期間をはっきり出す（オーナー指示 2026-12-03「集計期間を明記して」）
     const jd=(ym,d)=>(+ym.slice(0,4))+'年'+(+ym.slice(5))+'月'+d+'日', lastDay=ym=>new Date(+ym.slice(0,4),+ym.slice(5),0).getDate();
     let h='<div class="fn-period">集計期間　<b>'+jd(months[0],1)+' 〜 '+jd(now,lastDay(now))+'</b>（'+months.length+'か月・返却日で数える）<small>'+ML(now)+'は今日（'+todayStr().slice(5).replace('-','/')+'）時点の予約を含む見込み</small></div>'
-      +'<div class="fn-note"><b>台数</b>＝その月の配車表に出ている車。<b>売上・件数</b>＝返却した月で数える（車両別損益と同じ）。<b>稼働率</b>＝貸出日数÷稼働可能日数（サマリ・KPIと同じ）。<b>粗利</b>＝売上−（リース＋保険）。<b>1台あたり月平均</b>＝期間の合計÷（各月の台数の合計）。配車表の車両マスターに<b>稼働開始日</b>が入っている車は、その月は稼働開始日からの日割りで台数・原価・稼働可能日を数えます（例：15日開始なら0.55台）。各欄の「◯位」は全クラスの中の順位（上位3つは緑、下位3つは赤）。見出しを押すとその項目で並べ替えます。</div>';
+      +'<div class="fn-note"><b>台数</b>＝その月の配車表に出ている車。<b>売上・件数</b>＝返却した月で数える（車両別損益と同じ）。<b>稼働率</b>＝貸出日数÷稼働可能日数（サマリ・KPIと同じ）。<b>粗利</b>＝売上−（リース＋保険）。'+(STORE==="spk"?'協力会社車は協力費も原価に入れます。':'')+'<b>1台あたり月平均</b>＝期間の合計÷（各月の台数の合計）。配車表の車両マスターに<b>稼働開始日</b>が入っている車は、その月は稼働開始日からの日割りで台数・原価・稼働可能日を数えます（例：15日開始なら0.55台）。各欄の「◯位」は全クラスの中の順位（上位3つは緑、下位3つは赤）。見出しを押すとその項目で並べ替えます。</div>';
     h+='<div class="fn-h">クラス別ランキング <small>'+jd(months[0],1)+'〜'+jd(now,lastDay(now))+'・並び順：'+K.find(k=>k[0]===CPL_SORT)[1]+'</small></div><div class="fn-tw"><table class="fn-t fn-cpl"><thead><tr><th>順位</th><th class="nm">クラス</th><th>台数<small>（今月）</small></th>'
       +K.map(([k,l])=>'<th class="srt'+(k===CPL_SORT?' on':'')+'" data-k="'+k+'">'+l+(k===CPL_SORT?' ▼':'')+'</th>').join('')
-      +'<th>予約件数<small>（計）</small></th><th>売上<small>（計）</small></th><th>リース＋保険<small>（計）</small></th></tr></thead><tbody>'
+      +'<th>予約件数<small>（計）</small></th><th>売上<small>（計）</small></th><th>'+COSTL+'<small>（計）</small></th></tr></thead><tbody>'
       +sorted.map((o,i)=>'<tr><td class="b">'+medal(i+1)+'</td><th class="nm">'+esc(o.c.id)+' <small>'+esc(o.c.name)+'</small></th><td>'+o.t.cars+'台</td>'
         +K.map(([k,,f])=>cell(o,k,f)).join('')+'<td>'+o.t.n+'件</td><td>'+yen(o.t.sales)+'</td><td>'+yen(o.t.cost)+'</td></tr>').join('');
     const A=L.reduce((a,o)=>{const t=o.t;a.carM+=t.carM;a.n+=t.n;a.sales+=t.sales;a.cost+=t.cost;a.rd+=t.rd;a.ad+=t.ad;a.cars+=t.cars;return a;},{carM:0,n:0,sales:0,cost:0,rd:0,ad:0,cars:0});
