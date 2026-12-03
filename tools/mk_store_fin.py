@@ -1,0 +1,94 @@
+#!/usr/bin/env python3
+# 高松 bt-fin.js → 札幌・那覇 store-fin.js（置換は1つずつ数を確かめる。合わなければ止める）
+import sys, re
+src, dst = sys.argv[1], sys.argv[2]
+s = open(src, encoding="utf-8").read()
+
+def rep(old, new, count=1):
+    global s
+    n = s.count(old)
+    if n != count:
+        sys.exit(f"置換の数が違う（{n}≠{count}）: {old[:80]}")
+    s = s.replace(old, new)
+
+# 先頭の説明
+head_end = s.index("window.FIN=(function(){")
+s = ("// 車両リスト・店舗支出・PL・車両別損益・クラス別損益・増車候補（札幌・那覇版。オーナー指示 2026-12-04「procurement.html の札幌店・那覇店を作りたい。仕様は全て同じに」）\n"
+     "// 高松 buddica-touring/app の bt-fin.js を元に、読み口だけ main DB の store_* 関数に替えたもの。計算・表示は高松と同じ。\n"
+     "// 店舗は window.STORE（'spk'｜'nha'）。読む：store_fin_view／store_vehicle_pl_view／store_class_day_view／spk_mtg_h2・nha_mtg_h2\n"
+     "// 書く（人が入力した1セルだけ）：store_fin_set_vehicle_cost（vehicles／nha_vehicles の4列）／store_fin_set_manual（store_pl_manual）／store_fin_set_cost_group（store_pl_settings）\n"
+     "// 金額の数字は書き写さない。開くたび・🔄で正本から読み直す。ログインなし（公開キー）。\n"
+     + s[head_end:])
+
+# ブランド：札幌・那覇は HANDYMAN だけ
+rep('const normBrand=b=>{const s=String(b||"").trim().toUpperCase();return (s==="HDM"||s==="HANDYMAN")?"HDM":"BUDDICA";};   // 未設定は BUDDICA（配車表と同じ）',
+    'const normBrand=b=>"HDM";   // 札幌・那覇は HANDYMAN だけ')
+rep('["BUDDICA","HDM"].forEach(', '["HDM"].forEach(', 3)
+rep('["BUDDICA","HDM"].map(', '["HDM"].map(', 1)
+# 車両リストのクラス別表：ブランド列を外す
+rep('<th>クラス</th><th>BUDDICA</th><th>HANDYMAN</th><th>計</th>', '<th>クラス</th><th>計</th>')
+rep("+'</small></th><td>'+nb+'</td><td>'+(l.length-nb)+'</td><td class=\"b\">'", "+'</small></th><td class=\"b\">'")
+rep("'<tr class=\"tot\"><th>計</th><td>'+list.filter(v=>normBrand(v.brand)===\"BUDDICA\").length+'</td><td>'+list.filter(v=>normBrand(v.brand)===\"HDM\").length+'</td><td class=\"b\">'",
+    "'<tr class=\"tot\"><th>計</th><td class=\"b\">'")
+
+# 公開キーと店舗
+rep('const VIEW_KEY="tourism-public";   // vehicle-life.js の PUBLIC_KEY と同じ（bt_view_keys name=\'vehicle_dashboard\'）',
+    'const STORE=window.STORE, VIEW_KEY=window.STORE_KEY;   // store_view_keys name=\'store_console\'（ページに書く公開キー＝高松の tourism-public と同じ扱い）')
+rep('sb.rpc("bt_fin_view",{p_key:VIEW_KEY}', 'sb.rpc("store_fin_view",{p_key:VIEW_KEY,p_store:STORE}')
+rep('sb.rpc("bt_fin_set_vehicle_cost",{p_key:VIEW_KEY,', 'sb.rpc("store_fin_set_vehicle_cost",{p_key:VIEW_KEY,p_store:STORE,')
+rep('sb.rpc("bt_fin_set_manual",{p_key:VIEW_KEY,', 'sb.rpc("store_fin_set_manual",{p_key:VIEW_KEY,p_store:STORE,', 4)
+rep('sb.rpc("bt_vehicle_pl_view",{p_key:VIEW_KEY,', 'sb.rpc("store_vehicle_pl_view",{p_key:VIEW_KEY,p_store:STORE,', 3)
+rep('sb.rpc("bt_class_day_view",{p_key:VIEW_KEY,', 'sb.rpc("store_class_day_view",{p_key:VIEW_KEY,p_store:STORE,', 2)
+rep('rpc("bt_mtg_h2")', 'MTGH2()', 2)
+
+# OTA 手数料：mtg_h2 のチャネル別売上から（直販以外×18%）
+rep('const FEE_H=0.18, FEE_B=0.16;   // OTA手数料：HANDYMAN 18%／BUDDICA 16%（cost-cpa.html と同じ・2026-10-26 オーナー指示）',
+    'const FEE_H=0.18, OTA_CH=new Set(["じゃらん","楽天","SKYTICKET","レンタカー.COM","RC","J","R","S","O","A","G","TBR","たびらい","エアトリ","GOGOOUT"]), DIRECT_CH=new Set(["自社HP","直予約","SP(スタッフ)","KEYDROP","HANDYMAN","HP","DIRECT","SP",""]), PL_UNK=new Set();   // OTA手数料：OTA 売上×18%（APP の損益と同じ許可リスト J・R・S・O・RC・G＋エアトリ A・たびらい）。mtg_h2 のチャネル名を大文字で照合。どちらにも無いチャネルは手数料に入れず PL に名前を出す')
+rep('const [mtg,split,cpa,d]=await Promise.all([MTGH2(),rpc("bt_ota_brand_split"),rpc("bt_cost_cpa"),view(),loadCostGroups()]);',
+    'const [mtg,d]=await Promise.all([MTGH2(),view()]); setCostGroups(d);')
+i = s.index('    const SP={};(Array.isArray(split)')
+j = s.index('\n', s.index("SP[m]=(+r.ota_rev||0)*FEE_H;});", i)) + 1
+s = s[:i] + '    const SP={};PL_UNK.clear();Object.entries((mtg&&mtg.data)||{}).forEach(([m,o])=>{if(!/^\\d{4}-\\d{2}$/.test(m))return;let r=0;Object.entries((o&&o.chan)||{}).forEach(([c,x])=>{const k=String(c||"").trim().toUpperCase();if(OTA_CH.has(k))r+=(+(x&&x.r)||0);else if(!DIRECT_CH.has(k))PL_UNK.add(c);});SP[m]=r*FEE_H;});\n' + s[j:]
+rep('支払手数料＝OTA手数料（HANDYMAN 18%・BUDDICA 16%）＋会計の支払手数料', '支払手数料＝OTA手数料（OTA 売上×18%）＋会計の支払手数料')
+rep("出所：売上＝bt_mtg_h2（'+esc(PLD.gen||'')+'）・OTA手数料＝bt_ota_brand_split・会計＝bt_accounting・車両＝bt_vehicles×bt_vehicle_monthly_kpi・手入力＝bt_pl_manual。",
+    "出所：売上・OTA手数料＝'+STORE+'_mtg_h2（'+esc(PLD.gen||'')+'）・会計＝'+STORE+'_accounting・車両＝車両マスタ×稼働フラグ・手入力＝store_pl_manual。'+(PL_UNK.size?'⚠️ OTAか直販か決まっていないチャネル（手数料に入れていません）：'+esc([...PL_UNK].join('・'))+'。':'')+'")
+rep("出所：bt_accounting（出納帳の出金・カード）。", "出所：'+STORE+'_accounting（出納帳の出金・カード）。")
+rep('クラスは HANDYMAN と BUDDICA の合算。', '')
+
+# 費用区分（全端末共通）：store_fin_view の cost_groups を読み、1科目だけ store_fin_set_cost_group で書く
+i = s.index('  const PL_COST_KEY="bt_pl_cost_groups";')
+j = s.index('  function plCostGroup(account,kind){')
+s = s[:i] + '''  const plCostOverrides=new Map();
+  let costGroupsReady=false;
+  const plainObject=value=>!!value&&typeof value==="object"&&!Array.isArray(value);
+  function setCostGroups(d){
+    const groups=d&&plainObject(d.cost_groups)?d.cost_groups:{};
+    plCostOverrides.clear();
+    for(const [account,group] of Object.entries(groups))if(group==="fixed"||group==="variable")plCostOverrides.set(account,group);
+    costGroupsReady=true;
+  }
+  async function loadCostGroups(){try{setCostGroups(await view());}catch(error){costGroupsReady=false;}}
+  // 1科目だけ書く（既定と同じ区分に戻す時は null＝その科目の切替を消す）
+  async function saveCostGroup(account,group){
+    if(!costGroupsReady)throw Error("not loaded");
+    const g=group===(PL_FIXED.has(account)?"fixed":"variable")?null:group;
+    const {error}=await sb.rpc("store_fin_set_cost_group",{p_key:VIEW_KEY,p_store:STORE,p_account:account,p_group:g});
+    if(error)throw error;
+  }
+''' + s[j:]
+
+# 端末保存のキーを店舗別に
+rep('localStorage.getItem("bt_upc_cfg")', 'localStorage.getItem(STORE+"_upc_cfg")')
+rep('localStorage.setItem("bt_upc_cfg",', 'localStorage.setItem(STORE+"_upc_cfg",')
+rep('localStorage.removeItem("bt_upc_cfg")', 'localStorage.removeItem(STORE+"_upc_cfg")')
+
+# 数値計画（このページには無い）用の関数は呼ばれないので外す
+rep('return {showFleet,showSpend,showPL,showVPL,showCPL,showUPC,summary,planFleetCosts,planPLExpenses};',
+    'return {showFleet,showSpend,showPL,showVPL,showCPL,showUPC,summary};')
+i = s.index('  async function planDailyRates(')
+j = s.index('  // ===== 車両別損益')
+s = s[:i] + s[j:]
+
+left = [m.group(0) for m in re.finditer(r'bt_[a-z_0-9]+|BUDDICA|tourism', s)]
+open(dst, "w", encoding="utf-8").write(s)
+print("残り:", sorted(set(left)))
