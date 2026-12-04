@@ -1,0 +1,87 @@
+<!doctype html>
+<html lang="ja"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>全店PL</title>
+<!-- 全店PL（オーナー指示 2026-12-04「全店 PLサマリを新規タブで追加 内容は勘定科目だけのPLで」「このデータ（店舗コンソールの PL）の那覇・高松・札幌」）
+  数字は各店の PL タブと同じ計算：見えない枠で store-nha.html／store-spk.html／高松 procurement.html を ?pldata=1 で開き、各店の FIN.plData（PL タブと同じ loadPL・plMonth）が返す数字を並べるだけ。
+  ここでは計算しない（全店合計の足し算だけ）。書き込みなし。開くたびに読み直す。 -->
+<style>
+:root{--fg:#0f172a;--mut:#64748b;--line:#e2e8f0;--bg:#fff;--tot:#fefce8;--pf:#fef9c3;--neg:#b91c1c}
+html,body{margin:0;background:var(--bg);color:var(--fg);font-family:-apple-system,"Hiragino Kaku Gothic ProN","Noto Sans JP",Meiryo,sans-serif;font-size:13px}
+.w{padding:12px 14px;max-width:1100px}
+.bar{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:0 0 10px}
+.bar select,.bar button{font:inherit;font-size:13px;padding:6px 10px;border:1px solid #cbd5e1;border-radius:8px;background:#fff;color:var(--fg)}
+.bar button{background:#0f172a;color:#fff;border-color:#0f172a;font-weight:800;cursor:pointer}
+#st{font-size:12px;color:var(--mut);margin:0 0 8px}
+#st .ng{color:var(--neg);font-weight:700}
+.tw{overflow-x:auto;-webkit-overflow-scrolling:touch}
+table{border-collapse:collapse;width:100%;font-variant-numeric:tabular-nums;min-width:560px}
+th,td{padding:6px 10px;border-bottom:1px solid #f1f5f9;white-space:nowrap}
+thead th{background:#f8fafc;font-size:12px;color:#334155;text-align:right;border-bottom:2px solid var(--line);position:sticky;top:0}
+thead th:first-child,tbody th{text-align:left}
+tbody th{font-weight:600;position:sticky;left:0;background:#fff}
+td{text-align:right}
+td.all,thead th.all{background:#f8fafc;font-weight:800}
+tr.tot th,tr.tot td{background:var(--tot);font-weight:800;border-top:1px solid #fde68a}
+tr.pf th,tr.pf td{background:var(--pf);font-size:14px}
+td.neg{color:var(--neg)}
+.note{font-size:11.5px;color:var(--mut);margin:10px 0 0;line-height:1.6}
+</style></head>
+<body><div class="w">
+<div class="bar"><select id="fy" aria-label="期"></select><select id="mo" aria-label="月"></select><button id="rl">🔄 最新に更新</button></div>
+<div id="st">読み込み中…</div>
+<div class="tw"><table><thead><tr><th>勘定科目</th><th>那覇</th><th>札幌</th><th>高松</th><th class="all">全店合計</th></tr></thead><tbody id="tb"></tbody></table></div>
+<div class="note" id="nt"></div>
+</div>
+<script>
+(function(){
+const SRC={nha:"https://nosh2318.github.io/spk-task/store-nha.html",spk:"https://nosh2318.github.io/spk-task/store-spk.html",bt:"https://buddica-touring.github.io/app/procurement.html"};
+const ORG={nha:"https://nosh2318.github.io",spk:"https://nosh2318.github.io",bt:"https://buddica-touring.github.io"};
+const ST=["nha","spk","bt"], NM={nha:"那覇",spk:"札幌",bt:"高松"};
+const $=id=>document.getElementById(id);
+const num=v=>v<0?"("+Math.abs(v).toLocaleString()+")":v.toLocaleString();
+const jst=()=>new Date(Date.now()+9*3600e3), ymNow=()=>jst().toISOString().slice(0,7);
+const fyOf=ym=>Math.max(2026,+ym.slice(5)>=10?+ym.slice(0,4):+ym.slice(0,4)-1);
+let FY=fyOf(ymNow()), MO=ymNow(), D={}, ERR={}, frames=[], gen=0, timer=null;
+function sel(){
+  let o="";for(let y=2026;y<=fyOf(ymNow())+1;y++)o+='<option value="'+y+'"'+(y===FY?" selected":"")+'>'+y+'年10月〜'+(y+1)+'年9月</option>';$("fy").innerHTML=o;
+  const ms=[];for(let i=0;i<12;i++){const d=new Date(Date.UTC(FY,9+i,1));ms.push(d.toISOString().slice(0,7));}
+  if(MO!=="all"&&ms.indexOf(MO)<0)MO="all";
+  $("mo").innerHTML='<option value="all"'+(MO==="all"?" selected":"")+'>期の合計</option>'+ms.map(m=>'<option value="'+m+'"'+(m===MO?" selected":"")+'>'+m.slice(0,4)+'年'+(+m.slice(5))+'月</option>').join("");
+}
+function status(){
+  const p=ST.map(s=>D[s]?NM[s]+" ✓":ERR[s]?'<span class="ng">'+NM[s]+"：読めませんでした（"+ERR[s].replace(/[<>&]/g,"")+"）</span>":NM[s]+" 読み込み中…");
+  $("st").innerHTML=p.join("　");
+}
+function draw(){
+  status();
+  const rows=[];ST.forEach(s=>{if(!D[s])return;D[s].rows.forEach(r=>{if(!rows.some(x=>x.a===r.a)){const i=rows.findIndex(x=>x.a==="販管費合計");if(r.k!=="calc"&&i>=0&&s!=="nha")rows.splice(i,0,{a:r.a,k:r.k});else rows.push({a:r.a,k:r.k});}});});
+  const val=(s,a)=>{if(!D[s])return null;const r=D[s].rows.find(x=>x.a===a);if(!r)return 0;if(MO==="all")return r.v.reduce((t,x)=>t+x,0);const i=D[s].months.indexOf(MO);return i<0?0:r.v[i];};
+  $("tb").innerHTML=rows.map(r=>{const vs=ST.map(s=>val(s,r.a)),ok=vs.every(v=>v!=null),tot=vs.reduce((t,v)=>t+(v||0),0);
+    const cls=r.k==="calc"?(r.a==="営業利益"?"tot pf":"tot"):"";
+    const td=(v,c)=>'<td class="'+(c||"")+(v!=null&&v<0?" neg":"")+'">'+(v==null?"—":num(v))+'</td>';
+    return '<tr class="'+cls+'"><th>'+r.a.replace(/[<>&]/g,"")+'</th>'+vs.map(v=>td(v)).join("")+td(ok?tot:null,"all")+'</tr>';}).join("");
+  const g=ST.filter(s=>D[s]&&D[s].gen).map(s=>NM[s]+" "+String(D[s].gen).replace(/[<>&]/g,"").slice(0,16).replace("T"," ")).join("・");
+  $("nt").innerHTML="各店の「PL」タブと同じ計算の数字です（ここでは全店合計を足すだけ）。高松は HANDYMAN＋BUDDICA の合計で、駐車場代は地代家賃に含む（那覇・札幌は別の行）。科目が店にない時は 0。"+(MO==="all"?"期の合計＝10月〜翌9月の12か月の合計（先の月は予約済み・入力済みの分）。":"")+(g?"<br>売上の集計時刻："+g:"");
+}
+function load(){
+  gen++;const my=gen;D={};ERR={};frames.forEach(f=>f.remove());frames=[];status();draw();
+  clearTimeout(timer);timer=setTimeout(()=>{if(my!==gen)return;ST.forEach(s=>{if(!D[s]&&!ERR[s])ERR[s]="時間切れ";});draw();},90000);
+  ST.forEach(s=>{const f=document.createElement("iframe");f.style.cssText="position:absolute;width:1px;height:1px;left:-9999px;border:0";f.setAttribute("aria-hidden","true");f.tabIndex=-1;
+    f.src=SRC[s]+"?pldata=1&fy="+FY+"&_="+Date.now();f.dataset.st=s;document.body.appendChild(f);frames.push(f);});
+}
+window.addEventListener("message",e=>{
+  const m=e.data;if(!m||m.type!=="pl-data"||ST.indexOf(m.store)<0)return;
+  if(e.origin!==ORG[m.store])return;
+  const f=frames.find(x=>x.dataset.st===m.store);if(!f||e.source!==f.contentWindow)return;
+  if(m.error){ERR[m.store]=String(m.error).slice(0,80);}
+  else{const d=m.data;if(!d||!Array.isArray(d.rows)||!Array.isArray(d.months))return;
+    D[m.store]={months:d.months.map(String),gen:d.gen,rows:d.rows.filter(r=>r&&typeof r.a==="string"&&Array.isArray(r.v)).map(r=>({a:r.a,k:String(r.k||""),v:r.v.map(x=>+x||0)}))};}
+  draw();setTimeout(()=>{f.remove();},0);
+});
+$("fy").onchange=e=>{FY=+e.target.value;sel();load();};
+$("mo").onchange=e=>{MO=e.target.value;draw();};
+$("rl").onclick=load;
+sel();load();
+})();
+</script>
+</body></html>
