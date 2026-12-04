@@ -1,6 +1,6 @@
 // mk-dash — hq「集客」タブ（mkt-dash.html）のデータ口。2026-12-04 オーナー「集客タブを（claude.ai の）ダッシュボードに入れ替え・移動しても日々データ更新」
 //  ・ログイン済みスタッフ（main の JWT・共立自動車ログインは不可）だけが呼べる。読むだけ（DB に書かない）
-//  ・main の public.mk_dash_main() と BT の public.mk_dash_bt() を service で呼び、そのまま返す（関数は service_role だけ実行可）
+//  ・main の public.mk_dash_main()・mk_dash_main2()（実態・リピーター）・mk_dash_util()（稼働率）と BT の public.mk_dash_bt() を service で呼び、そのまま返す（関数は service_role だけ実行可）
 //  ・中身はアーティファクト KCFbYpuCbjDRvBLQqYVtXK の datasets と同じクエリ。mk.* は view なので、毎回その時点の最新（広告は毎朝の読み取り分まで）
 //  ・deploy: supabase functions deploy mk-dash（JWT 検証あり）
 const SB_URL = Deno.env.get("SUPABASE_URL")!;
@@ -51,9 +51,11 @@ Deno.serve(async (req) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: h });
   if (req.method !== "POST") return new Response("method", { status: 405, headers: h });
   if (!(await staffUser(req))) return new Response(JSON.stringify({ error: "login required" }), { status: 401, headers: { ...h, "content-type": "application/json" } });
-  const [m, b] = await Promise.all([
+  const [m, m2, u, b] = await Promise.all([
     rpc(SB_URL, SB_KEY, "mk_dash_main"),
+    rpc(SB_URL, SB_KEY, "mk_dash_main2"), // own_hdm・rep_cust・rep_m（statement_timeout 8秒を避けるため別関数・2026-12-04）
+    rpc(SB_URL, SB_KEY, "mk_dash_util"), // util_hdm
     BT_KEY ? rpc(BT_URL, BT_KEY, "mk_dash_bt") : Promise.resolve({ ok: false, error: "BT key missing" }),
   ]);
-  return new Response(JSON.stringify({ main: m, bt: b }), { headers: { ...h, "content-type": "application/json", "cache-control": "no-store" } });
+  return new Response(JSON.stringify({ main: m, main2: m2, util: u, bt: b }), { headers: { ...h, "content-type": "application/json", "cache-control": "no-store" } });
 });

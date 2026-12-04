@@ -69,8 +69,8 @@ html,body{margin:0;background:var(--color-bg)}
     catch(e){console.error('[loader]',id,e);s.status='error';s.message=String(e&&e.message||e);s.data=[]}
     ver++;
   }
-  const IDS={main:['ad_hdm','ad_live','ad_meta','ad_now','ad_now_c','main_hdm','sales_hdm','sess_tkm','util_hdm','own_hdm','rep_cust','rep_m'],bt:['ad_bt','main_tkm','sales_tkm','util_tkm','own_tkm']};
-  const ALL=IDS.main.concat(IDS.bt);
+  const IDS={main:['ad_hdm','ad_live','ad_meta','ad_now','ad_now_c','main_hdm','sales_hdm','sess_tkm'],main2:['own_hdm','rep_cust','rep_m'],util:['util_hdm'],bt:['ad_bt','main_tkm','sales_tkm','util_tkm','own_tkm']};
+  const ALL=[].concat(...Object.values(IDS));
   /* 文字は textContent で出す（例外メッセージ等をマークアップにしない）。login=true の時だけ管理APPへのリンクを足す */
   function line(msg,login){const e=document.getElementById('mkd-status');if(!e)return;e.textContent=msg;if(login){const a=document.createElement('a');a.href='index.html';a.target='_blank';a.rel='noopener';a.textContent='管理APPでログインしてから、この画面を開き直してください。';e.append(' ',a)}}
   async function load(){
@@ -81,7 +81,7 @@ html,body{margin:0;background:var(--color-bg)}
       const r=await fetch(SB+'/functions/v1/mk-dash',{method:'POST',headers:{apikey:ANON,Authorization:'Bearer '+tk,'content-type':'application/json'},body:'{}'});
       if(r.status===401){line('🔒 ログインが切れています。',true);ALL.forEach(i=>put(i,null,'login'));all();return}
       const j=await r.json();const bad=[];
-      ['main','bt'].forEach(g=>{const x=j[g]||{};IDS[g].forEach(i=>{if(x.ok&&x.data&&Array.isArray(x.data[i]))put(i,x.data[i]);else{put(i,null,x.error||'読めませんでした');bad.push(i)}})});
+      Object.keys(IDS).forEach(g=>{const x=j[g]||{};IDS[g].forEach(i=>{if(x.ok&&x.data&&Array.isArray(x.data[i]))put(i,x.data[i]);else{put(i,null,x.error||'読めませんでした');bad.push(i)}})});
       const at=j.main&&j.main.data&&j.main.data._at?new Date(j.main.data._at):new Date();
       const t=at.toLocaleString('ja-JP',{timeZone:'Asia/Tokyo',month:'numeric',day:'numeric',hour:'2-digit',minute:'2-digit'});
       line('データは '+t+' 時点（開くたびに最新を読込）'+(bad.length?'　⚠️ 読めなかったデータ：'+bad.join('・'):''));
