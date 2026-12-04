@@ -65,7 +65,7 @@ window.FIN=(function(){
     // 維持コスト
     h+='<div class="fn-h">維持コスト</div><div class="fn-tw"><table class="fn-t fn-cost"><thead><tr><th></th><th>リース</th><th>保険</th><th>車検</th><th>点検</th><th>月間</th><th>年間</th></tr></thead><tbody>'
       +[["稼働車（"+tot.a+"台）",cAct,mAct],["全車（"+tot.n+"台）",cAll,mAll]].map(([l,c,m])=>'<tr><th>'+l+'</th><td>'+yen(c.lease)+'</td><td>'+yen(c.ins)+'</td><td>'+yen(c.shaken)+'</td><td>'+yen(c.tenken)+'</td><td class="b">'+yen(m)+'</td><td class="b">'+yen(m*12)+'</td></tr>').join('')
-      +'</tbody></table></div><div class="fn-note">月間＝リース＋保険＋車検予算÷12＋点検予算÷6。PL のリース料・保険料は、この計算を月ごとの稼働車で出しています（PL の車検・点検は実費）。</div>';
+      +'</tbody></table></div><div class="fn-note">月間＝リース＋保険＋車検予算÷12＋点検予算÷6。'+(STORE==="nha"?'PL の保険料は、この計算を月ごとの稼働車で出しています（PL のリース料・車検・点検は手入力の実額）。':'PL のリース料・保険料は、この計算を月ごとの稼働車で出しています（PL の車検・点検は実費）。')+'</div>';
     // クラス別台数
     const used=FV.classes.filter(c=>list.some(v=>v.type===c.id));
     h+='<div class="fn-h">クラス別</div><div class="fn-tw"><table class="fn-t"><thead><tr><th>クラス</th><th>計</th><th>稼働</th><th>未稼働</th><th>維持コスト/月</th></tr></thead><tbody>'
@@ -149,6 +149,8 @@ window.FIN=(function(){
     ["リース料","veh","lease"],["保険料","veh","ins",["保険料"]],["車検","mix",["車検費"]],["点検","mix",["点検費"]],
     ["整備費用","mix",["車両整備費","修理費"]],["雑費","mix",["雑費","その他"]],
     ["販管費合計","calc"],["営業利益","calc"]];
+  const WEL_RATE=0.15;   // 那覇：法定福利費＝給与手当（会計＋各枠）×15%。リース料は手入力（オーナー 2026-12-04）
+  if(STORE==="nha")PL.forEach(r=>{if(r[0]==="法定福利費")r[1]="welf";if(r[0]==="リース料"){r[1]="man";r.length=2;}});
   const PL_FIXED=new Set(["給与手当","賞与","賞与引当金繰入額","業務委託費（内部）","業務委託費（外部）",
     "法定福利費","福利厚生費","通信費","減価償却費","地代家賃","租税公課","諸会費","新聞図書費","リース料","保険料"]);
   const PL_COST_GROUPS={fixed:"固定費",variable:"変動費"};
@@ -218,6 +220,7 @@ window.FIN=(function(){
       else if(k==="mix"){auto[a]=ac(x)+(a==="雑費"?ac(unmapped(D)):0);o[a]=auto[a]+(mn(a)||0);
         if(a===SAL)salNames(D).forEach(n=>{const v=mn(SAL+"/"+n)||0;o[SAL+"/"+n]=v;o[a]+=v;});}
       else if(k==="man"){o[a]=mn(a)||0;}
+      else if(k==="welf"){o[a]=Math.round((o[SAL]||0)*WEL_RATE);auto[a]=o[a];}
     });
     {const pc=Math.round((D.PC&&D.PC[ym])||0);if(pc){auto["売上原価"]=(auto["売上原価"]||0)+pc;o["売上原価"]+=pc;}}
     o["粗利"]=o["売上高"]-o["売上原価"];
@@ -262,15 +265,15 @@ window.FIN=(function(){
       return {group,monthly,total:monthly.reduce((sum,n)=>sum+n,0)};
     });
     let h='<div class="fn-bar">'+pfSel("plFy",PL_FY)+'<button class="btn" id="plReload">🔄 最新に更新</button></div>'
-      +'<div class="fn-note"><b class="lg a">自動</b> 売上高＝サマリと同じ（返却月・予約＋予約外）／支払手数料＝OTA手数料（OTA 売上×18%）＋会計の支払手数料／リース料・保険料＝車両リストの金額×その月の稼働車　'
+      +'<div class="fn-note"><b class="lg a">自動</b> 売上高＝サマリと同じ（返却月・予約＋予約外）／支払手数料＝OTA手数料（OTA 売上×18%）＋会計の支払手数料'+(STORE==="nha"?'／法定福利費＝給与手当×15%／保険料＝車両リストの金額×その月の稼働車　':'／リース料・保険料＝車両リストの金額×その月の稼働車　')
       +'<b class="lg m">会計</b> 業務APPの会計（出納帳の出金・カード）を科目ごとに反映。手入力欄に入れた分は上乗せ　<b class="lg w">空欄</b> 手入力（自動にする定義が決まったら順次自動に）</div>';
     h+='<div class="fn-cost-totals" aria-label="期の費用区分別合計">'+groupRows.map(({group,total})=>
       '<div>'+plCostBadge(group)+' <strong>'+yen(total)+'</strong></div>').join('')+'</div>';
     h+='<div class="fn-tw"><table class="fn-t fn-m fn-pl"><thead><tr><th>勘定科目</th>'+M.map(m=>'<th class="'+(m===cur?'now':'')+'">'+m.slice(0,4)+'年'+(+m.slice(5))+'月<br><button class="fn-cp" data-cp="'+m+'" title="この月の手入力を、翌月の空欄にコピーします（翌月に入っている金額はそのまま）">翌月へ→</button></th>').join('')+'<th>合計</th></tr></thead><tbody>';
     PL.forEach(([a,k])=>{
       const group=plCostGroup(a,k);
-      const tot=R.reduce((s,r)=>s+(r.o[a]||0),0), cls=k==="calc"?(a==="営業利益"?"tot pf":"tot"):(k==="auto"||k==="veh")?"a":k==="mix"?"m":"w";
-      h+='<tr class="'+cls+'"><th>'+esc(a)+(group?' '+plCostSelect(a,group):'')+(k==="auto"||k==="veh"?' <small>自動</small>':'')+((k==="man"||k==="mix")&&a!==SAL?' '+'<button class="fn-cp fn-rcp" data-rcp="'+esc(a)+'" title="この科目の手入力を、右の空いている月にコピーします（入っている月はそのまま）">→</button>':'')+'</th>';
+      const tot=R.reduce((s,r)=>s+(r.o[a]||0),0), cls=k==="calc"?(a==="営業利益"?"tot pf":"tot"):(k==="auto"||k==="veh"||k==="welf")?"a":k==="mix"?"m":"w";
+      h+='<tr class="'+cls+'"><th>'+esc(a)+(group?' '+plCostSelect(a,group):'')+(k==="auto"||k==="veh"||k==="welf"?' <small>自動</small>':'')+((k==="man"||k==="mix")&&a!==SAL?' '+'<button class="fn-cp fn-rcp" data-rcp="'+esc(a)+'" title="この科目の手入力を、右の空いている月にコピーします（入っている月はそのまま）">→</button>':'')+'</th>';
       R.forEach((r,i)=>{const m=M[i],v=r.o[a]||0;
         if((k==="man"||k==="mix")&&a!==SAL){const mv=PLD.MAN[m+':'+a], au=r.auto[a]||0;
           h+='<td>'+(k==="mix"&&au?'<div class="au" title="会計・カードの合計">'+num(au)+'</div>':'')+(CAN_EDIT?'<input class="fn-in pl" inputmode="numeric" data-ym="'+m+'" data-ac="'+esc(a)+'" value="'+(mv!=null?num(mv):'')+'">':(mv!=null?num(mv):''))+'</td>';}
