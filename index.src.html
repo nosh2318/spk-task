@@ -121,7 +121,7 @@ body{font-family:-apple-system,BlinkMacSystemFont,'Segoe UI','Hiragino Kaku Goth
 //    - index.html(このローダー)は絶対キャッシュしない = 常にネットワークで最新版を取得
 //    - sw.js は SW_V(=?v値)を含むキャッシュキーで、版が上がれば旧キャッシュを自動掃除
 //    - sw.js?v=<版> を上げれば .update() で確実に新SWへ入替 → activateで旧キャッシュ全削除
-var CV='spk-v1245';
+var CV='spk-v1246';
 if('serviceWorker' in navigator){
   navigator.serviceWorker.register('./sw.js?v=1063').then(function(r){try{r.update();}catch(e){}}).catch(function(){});
 }
@@ -887,6 +887,12 @@ const DB = {
   async saveAttendance(rec){if(!sb)return;try{const row={date:rec.date,staff_name:rec.name,start_time:rec.start||"",end_time:rec.end||"",approved:rec.approved||false,memo:rec.memo||"",absent:!!rec.absent};if(Array.isArray(rec.breaks))row.breaks=rec.breaks;/* タイムカード: breaks列をupsertで消さない（打刻した休憩を承認/編集で失わない） */await sb.from("spk_attendance").upsert(row,{onConflict:"date,staff_name"});}catch(e){console.warn("[att save]",e);}},
   // 出勤簿を非出勤(希/公/有/欠)にした日の「計画行」だけをspk_attendanceから除去。実打刻/承認済/欠勤は残す(memo空 かつ 未承認 かつ 欠勤でない のみ削除)
   async deleteAttendancePlan(date,staffName){if(!sb)return;try{await sb.from("spk_attendance").delete().eq("date",date).eq("staff_name",staffName).eq("approved",false).eq("absent",false).or("memo.is.null,memo.eq.");}catch(e){console.warn("[att plan del]",e);}},
+  // 新規計画行: 既にDBにある行は絶対に上書きしない(古い画面状態で打刻済み行を計画値に戻す事故の根治 2026-12-04)
+  async createAttendancePlans(recs){if(!sb||!recs.length)return;const rows=recs.map(r=>({date:r.date,staff_name:r.name,start_time:r.start||"",end_time:r.end||"",approved:false,memo:"",absent:false}));await sb.from("spk_attendance").upsert(rows,{onConflict:"date,staff_name",ignoreDuplicates:true});},
+  // 計画行の時刻追従: DB側で「未承認・メモ空・欠勤でない・休憩なし」の行だけ更新(打刻/承認/仮申請済みは触らない)
+  async updateAttendancePlan(r){if(!sb)return;await sb.from("spk_attendance").update({start_time:r.start||"",end_time:r.end||""}).eq("date",r.date).eq("staff_name",r.name).eq("approved",false).eq("absent",false).or("memo.is.null,memo.eq.").filter("breaks","eq","[]");},
+  // 承認/取消は approved 列だけ1件書く(画面の古い時刻で実績を上書きしない)
+  async setAttendanceApproved(date,name,ok){if(!sb)return;await sb.from("spk_attendance").update({approved:!!ok}).eq("date",date).eq("staff_name",name);},
   async saveAttendanceBatch(recs){if(!sb)return;try{const rows=recs.map(r=>{const row={date:r.date,staff_name:r.name,start_time:r.start||"",end_time:r.end||"",approved:r.approved||false,memo:r.memo||"",absent:!!r.absent};if(Array.isArray(r.breaks))row.breaks=r.breaks;return row;});await sb.from("spk_attendance").upsert(rows,{onConflict:"date,staff_name"});}catch(e){console.warn("[att batch]",e);}},
   // --- 打刻 ---
   SLACK_PUNCH_WEBHOOK:"",// ← Slack Incoming Webhook URL を設定
@@ -14602,8 +14608,8 @@ function AttendanceManager({shifts,staff,today,attendance,onAttendanceChange}){
       toUpdate.forEach(r=>{next[r.date+"_"+r.name]=r;});
       toDelete.forEach(r=>{delete next[r.key];});
       onAttendanceChange(next);
-      if(toCreate.length>0)DB.saveAttendanceBatch(toCreate).catch(e=>console.error("[genAtt] create error:",e));
-      if(toUpdate.length>0)DB.saveAttendanceBatch(toUpdate).catch(e=>console.error("[genAtt] update error:",e));
+      if(toCreate.length>0)DB.createAttendancePlans(toCreate).catch(e=>console.error("[genAtt] create error:",e));
+      toUpdate.forEach(r=>DB.updateAttendancePlan(r).catch(e=>console.error("[genAtt] update error:",e)));
       toDelete.forEach(r=>DB.deleteAttendancePlan(r.date,r.name).catch(e=>console.error("[genAtt] delete error:",e)));
     }
   },[shifts,staff,viewYM,dim,onAttendanceChange]);
@@ -14616,14 +14622,14 @@ function AttendanceManager({shifts,staff,today,attendance,onAttendanceChange}){
     if(!window.confirm("この日の実績を承認して確定しますか？"))return;
     const updated={...cur,approved:true};
     onAttendanceChange({...attendance,[key]:updated});
-    try{await DB.saveAttendance(updated);}catch(e){console.error("[approve] save error:",e);}
+    try{await DB.setAttendanceApproved(date,name,true);}catch(e){console.error("[approve] save error:",e);}
   };
   const unapprove=async(date,name)=>{
     if(!window.confirm("この日の承認を取り消して未承認に戻しますか？"))return;
     const key=date+"_"+name;const cur=attendance[key];if(!cur)return;
     const updated={...cur,approved:false};
     onAttendanceChange({...attendance,[key]:updated});
-    try{await DB.saveAttendance(updated);}catch(e){console.error("[unapprove] save error:",e);}
+    try{await DB.setAttendanceApproved(date,name,false);}catch(e){console.error("[unapprove] save error:",e);}
   };
   const approveAll=async(name)=>{
     if(!window.confirm("未承認の実績をまとめて承認しますか？"))return;
@@ -14636,7 +14642,7 @@ function AttendanceManager({shifts,staff,today,attendance,onAttendanceChange}){
         next[key]=updated;batch.push(updated);
       }
     });
-    onAttendanceChange(next);if(batch.length)try{await DB.saveAttendanceBatch(batch);}catch(e){console.error("[approveAll] save error:",e);}
+    onAttendanceChange(next);if(batch.length)try{for(const b of batch)await DB.setAttendanceApproved(b.date,b.name,true);}catch(e){console.error("[approveAll] save error:",e);}
   };
   // タイムカード: 修正申請の承認/却下
   const approveTcReq=async(req)=>{
@@ -24820,7 +24826,7 @@ function App(){
         if(ss&&ss.localTime&&Date.now()-ss.localTime<2000){markDbSync("vehicles");return;}
         const vh=await DB.fetchVehicles();if(vh&&vh.length)setVehicles(vh);markDbSync("vehicles");
       })
-      .on("postgres_changes",{event:"*",schema:"public",table:"attendance"},async()=>{
+      .on("postgres_changes",{event:"*",schema:"public",table:"spk_attendance"},async()=>{
         try{const attDB=await DB.fetchAttendance();if(attDB&&Object.keys(attDB).length)setAttendance(attDB);}catch(e){}
       })
       .subscribe((status,err)=>{
@@ -26685,7 +26691,7 @@ function VehicleRankingTab({vehicles,data,fleet,store}){
     </details>
   </div>;
 }
-const APP_VERSION="v4.7.761";
+const APP_VERSION="v4.7.762";
 // ★ 2026-05-11: APP起動時にDBへ現在バージョンを記録（GAS監視→Slack通知用）
 setTimeout(async function(){
   try{
