@@ -178,6 +178,16 @@ rep('      else if(k==="welf"){o[a]=Math.round((o[SAL]||0)*WEL_RATE);auto[a]=o[a
 rep('\'+(STORE==="nha"?\'／法定福利費＝給与手当×15%／保険料＝車両リストの金額×その月の稼働車　\':\'／リース料・保険料＝車両リストの金額×その月の稼働車　\')',
     '／法定福利費＝給与の社員・本部×15%\'+(STORE==="nha"?\'／保険料＝車両リストの金額×その月の稼働車　\':\'／リース料・保険料＝車両リストの金額×その月の稼働車　\')')
 
+# 広告運用＝広告宣伝費×20%（オーナー 12/04「手数料にもう一段追加し 広告運用 として 広告費の20%を計上 各店」）：支払手数料の次の行・自動・変動費固定
+rep('["支払手数料","auto",["支払手数料"]],', '["支払手数料","auto",["支払手数料"]],["広告運用","adop"],')
+rep('  const WEL_RATE=0.15, WEL_BASE=["社員","本部"];',
+    '  const AD_OP=0.2;   // 広告運用＝広告宣伝費×20%（各店・オーナー 2026-12-04「手数料にもう一段追加し 広告運用 として 広告費の20%を計上」）\n  const WEL_RATE=0.15, WEL_BASE=["社員","本部"];')
+rep('      else if(k==="welf"){', '      else if(k==="adop"){o[a]=Math.round((o["広告宣伝費"]||0)*AD_OP);auto[a]=o[a];}\n      else if(k==="welf"){')
+rep('(k==="auto"||k==="veh"||k==="welf")?"a"', '(k==="auto"||k==="veh"||k==="welf"||k==="adop")?"a"')
+rep('(k==="auto"||k==="veh"||k==="welf"?\' <small>自動</small>\'', '(k==="auto"||k==="veh"||k==="welf"||k==="adop"?\' <small>自動</small>\'')
+rep("(group?' '+plCostSelect(a,group):'')", "(group?' '+(k===\"adop\"?plCostBadge(group):plCostSelect(a,group)):'')")
+rep('＋会計の支払手数料／法定福利費', '＋会計の支払手数料／広告運用＝広告宣伝費×20%／法定福利費')
+
 left = [m.group(0) for m in re.finditer(r'bt_[a-z_0-9]+|BUDDICA|tourism', s)]
 open(dst, "w", encoding="utf-8").write(s)
 print("残り:", sorted(set(left)))
