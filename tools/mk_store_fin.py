@@ -117,6 +117,10 @@ rep('粗利＝売上−（リース＋保険）。月平均粗利', '粗利＝�
 rep('<b>粗利</b>＝売上−（リース＋保険）。', '<b>粗利</b>＝売上−（リース＋保険）。\'+(STORE==="spk"?\'協力会社車は協力費も原価に入れます。\':\'\')+\'')
 rep("    const vs=d.vehicles||[], classes=d.classes||[], K={};", '    const vs=d.vehicles||[], classes=(d.classes||[]).map(c=>Object.assign({},c,{name:[...new Set(String(c.name||"").split("/").map(x=>x.trim().replace(/[0-9０-９①-⑳\\s]+$/,"")).filter(Boolean))].join("/")})), K={};')
 
+
+# 駐車場代は家賃ではない（オーナー 12/04「駐車場を追加してそこに入れて」「家賃ではない」）：会計の駐車場代は新しい行「駐車場代」へ。地代家賃は手入力だけ
+rep('["地代家賃","mix",["駐車場代"]]', '["地代家賃","man"],["駐車場代","mix",["駐車場代"]]')
+
 left = [m.group(0) for m in re.finditer(r'bt_[a-z_0-9]+|BUDDICA|tourism', s)]
 open(dst, "w", encoding="utf-8").write(s)
 print("残り:", sorted(set(left)))
