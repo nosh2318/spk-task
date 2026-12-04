@@ -168,7 +168,7 @@ async function dayTasks(store: string, date: string) {
 // その日の出勤（時刻があって、公休・希望休・休み・有休でない人）。札幌は shifts、那覇は nha_shifts
 async function shiftsOf(store: string, date: string): Promise<{ name: string; s: string; e: string }[]> {
   try {
-    const rows = await get(store === "nha" ? "nha_shifts" : "shifts", `date=eq.${date}&select=staff_name,symbol,start_time,end_time`);
+    const rows = await get(store === "nha" ? "nha_shifts" : "shifts", `date=eq.${date}&status=neq.${encodeURIComponent("計画")}&select=staff_name,symbol,start_time,end_time`);
     return rows.filter((r: any) => hm(r.start_time) && hm(r.end_time) && !/公|希|休|有/.test(String(r.symbol || ""))).map((r: any) => ({ name: String(r.staff_name).trim(), s: hm(r.start_time), e: hm(r.end_time) }));
   } catch (_) { return []; }
 }

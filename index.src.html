@@ -121,9 +121,9 @@ body{font-family:-apple-system,BlinkMacSystemFont,'Segoe UI','Hiragino Kaku Goth
 //    - index.html(このローダー)は絶対キャッシュしない = 常にネットワークで最新版を取得
 //    - sw.js は SW_V(=?v値)を含むキャッシュキーで、版が上がれば旧キャッシュを自動掃除
 //    - sw.js?v=<版> を上げれば .update() で確実に新SWへ入替 → activateで旧キャッシュ全削除
-var CV='spk-v1246';
+var CV='spk-v1247';
 if('serviceWorker' in navigator){
-  navigator.serviceWorker.register('./sw.js?v=1063').then(function(r){try{r.update();}catch(e){}}).catch(function(){});
+  navigator.serviceWorker.register('./sw.js?v=1064').then(function(r){try{r.update();}catch(e){}}).catch(function(){});
 }
 </script>
 <script>
@@ -251,7 +251,16 @@ const SB_ENABLED = !!(SUPABASE_URL && SUPABASE_KEY);
     return function(input,init){
       var url=typeof input==="string"?input:(input&&input.url)||String(input||"");
       if(url.indexOf(S.cfg.url+"/rest/v1/")!==0)return base(input,init);
-      var tbl=tblOf(url);if(tables.indexOf(tbl)<0)return base(input,init);
+      var tbl=tblOf(url);
+      if(tbl==="shifts"){ /* ★2026-12-04 出勤簿の書込だけ：操作者名(x-hdm-actor)を付け、古い画面の保存は止める */
+        var _m=String((init&&init.method)||(input&&input.method)||"GET").toUpperCase();
+        if(_m==="GET"||_m==="HEAD"||_m==="OPTIONS")return base(input,init);
+        var _h=new Headers((init&&init.headers)||(typeof input!=="string"&&input&&input.headers)||{});
+        try{var _a=window.__hdmShiftActor&&window.__hdmShiftActor();if(_a)_h.set("x-hdm-actor",_a);}catch(e){}
+        var _i=Object.assign({},init||{},{headers:_h});
+        return vGate(function(){return base(input,_i);});
+      }
+      if(tables.indexOf(tbl)<0)return base(input,init);
       var method=String((init&&init.method)||(input&&input.method)||"GET").toUpperCase();
       if(method==="GET"){
         var full=/[?&]select=(\*|%2A)(&|$)/.test(url);var q=S.quietN>0;var t0=now();
@@ -325,6 +334,7 @@ let sb = SB_ENABLED ? window.supabase.createClient(SUPABASE_URL, SUPABASE_KEY, {
 try{ if(sb&&window.InspHowtoMedia) window.InspHowtoMedia.init(sb); }catch(_e){} // ★2026-11-05 「やり方」に写真・動画（insp-howto-media.js・既存の説明文は触らない）
 let sbAuthReady = false;
 let sbCurrentUser = null;
+window.__hdmShiftActor = () => { const e = sbCurrentUser && sbCurrentUser.email; return e ? "staff:" + encodeURIComponent(e) : ""; }; /* ★2026-12-04 出勤簿の変更記録の操作者 */
 const sbAuthPromise = (async () => {
   if (!sb) { sbAuthReady = true; return; }
   try {
@@ -844,7 +854,7 @@ const DB = {
   async renameStaffCascade(oldName,newName){
     if(!sb||!oldName||!newName||oldName===newName)return;
     // shifts テーブル更新（Supabase は UPDATE を直接サポート）
-    const{data:shiftRows}=await sb.from("shifts").select("id,date,staff_name,symbol,start_time,end_time,memo").eq("staff_name",oldName);
+    const{data:shiftRows}=await sb.from("shifts").select("id,date,staff_name,symbol,start_time,end_time,memo,status").eq("staff_name",oldName);
     if(shiftRows&&shiftRows.length>0){
       // 旧レコードを削除して新名前で再INSERT（onConflict upsert）
       await sb.from("shifts").delete().eq("staff_name",oldName);
@@ -877,8 +887,9 @@ const DB = {
   async deletePartnerCompany(id){if(!sb||!id)return false;const{error}=await sb.from("partner_companies").update({active:false}).eq("id",id);if(error){dbLog("deletePartnerCompany",false,error.message);return false;}dbLog("deletePartnerCompany",true,id);return true;},
   async deleteVehicle(code){if(!sb)return;const{error}=await sb.from("vehicles").delete().eq("code",code);if(error)dbLog("deleteVehicle",false,error.message);else dbLog("deleteVehicle",true,code);},
   // --- シフト ---
-  async fetchShifts(){if(!sb)return null;const{data}=await DB._all(()=>sb.from("shifts").select("*").order("id"));const s={};(data||[]).forEach(r=>{if(!s[r.date])s[r.date]=[];s[r.date].push({name:r.staff_name,symbol:r.symbol,start:r.start_time,end:r.end_time,memo:r.memo});});return s;},
-  async saveShift(date,staffName,shift){if(!sb)return;await sb.from("shifts").upsert({date,staff_name:staffName,symbol:shift.symbol||"",start_time:shift.start||"",end_time:shift.end||"",memo:shift.memo||""},{onConflict:"date,staff_name"});},
+  async fetchShifts(){if(!sb)return null;const{data}=await DB._all(()=>sb.from("shifts").select("*").order("id"));const s={};(data||[]).forEach(r=>{if(!s[r.date])s[r.date]=[];s[r.date].push({name:r.staff_name,symbol:r.symbol,start:r.start_time,end:r.end_time,memo:r.memo,status:r.status||"確定"});});return s;},
+  async saveShift(date,staffName,shift){if(!sb)return;await sb.from("shifts").upsert({date,staff_name:staffName,symbol:shift.symbol||"",start_time:shift.start||"",end_time:shift.end||"",memo:shift.memo||"",...(shift._sendSt&&shift.status?{status:shift.status}:{})},{onConflict:"date,staff_name"});},
+  async confirmShifts(from,to){if(!sb)return[];const{data,error}=await sb.from("shifts").update({status:"確定"}).gte("date",from).lte("date",to).eq("status","計画").select("date,staff_name");if(error){dbLog("confirmShifts",false,error.message);throw error;}dbLog("confirmShifts",true,from+"〜"+to+" "+(data||[]).length+"件");return data||[];},
   async saveShiftsForDate(date,shifts){if(!sb)return;const rows=shifts.map(s=>({date,staff_name:s.name,symbol:s.symbol||"",start_time:s.start||"",end_time:s.end||"",memo:s.memo||""}));await sb.from("shifts").upsert(rows,{onConflict:"date,staff_name"});},
   async deleteShift(date,staffName){if(!sb)return;const{error}=await sb.from("shifts").delete().eq("date",date).eq("staff_name",staffName);if(error)dbLog("deleteShift",false,error.message);else dbLog("deleteShift",true,date+"/"+staffName);},
   async deleteShiftsMonth(ym){if(!sb)return;const{error}=await sb.from("shifts").delete().like("date",ym+"-%");if(error)dbLog("deleteShiftsMonth",false,error.message);else dbLog("deleteShiftsMonth",true,ym);},
@@ -15355,7 +15366,12 @@ function ShiftCalendar({shifts,onShiftsChange,today,staff,sbSaveShift,reservatio
     const newNames=new Set(arr.map(s=>s.name));
     const prev=shifts[date]||[];
     prev.forEach(s=>{if(!newNames.has(s.name))DB.deleteShift(date,s.name);});
-    arr.forEach(s=>sbSaveShift(date,s.name,s));
+    /* ★2026-12-04 変わった行だけ書く（変わらない行は触らない＝記録も増えない）。status は新規／変えた時だけ送る */
+    arr.forEach(s=>{const o=prev.find(x=>x.name===s.name);
+      const same=o&&(o.symbol||"")===(s.symbol||"")&&(o.start||"")===(s.start||"")&&(o.end||"")===(s.end||"")&&(o.memo||"")===(s.memo||"")&&(o.status||"確定")===(s.status||"確定");
+      if(same)return;
+      const st=s.status||"確定";const sendSt=!o||(o.status||"確定")!==st;
+      sbSaveShift(date,s.name,{...s,status:st,_sendSt:sendSt});});
   }});}};
   const _onSC=updateShifts;
 
@@ -15367,9 +15383,9 @@ function ShiftCalendar({shifts,onShiftsChange,today,staff,sbSaveShift,reservatio
   const handleCellClick=(dateStr,name,type)=>{
     const cur=getShift(dateStr);const existing=cur.find(s=>s.name===name);
     if(existing){
-      setCellEdit({dateStr,name,type,symbol:existing.symbol||"●",start:existing.start||"09:00",end:existing.end||"18:00",isNew:false,origSym:existing.symbol||"",wish:wishKeep(existing)});
+      setCellEdit({dateStr,name,type,symbol:existing.symbol||"●",start:existing.start||"09:00",end:existing.end||"18:00",isNew:false,origSym:existing.symbol||"",wish:wishKeep(existing),status:existing.status||"確定"});
     }else{
-      setCellEdit({dateStr,name,type,symbol:type==="正社員"?"●":"",start:"09:00",end:"18:00",isNew:true});
+      setCellEdit({dateStr,name,type,symbol:type==="正社員"?"●":"",start:"09:00",end:"18:00",isNew:true,status:"計画"});
     }
   };
 
@@ -15379,7 +15395,7 @@ function ShiftCalendar({shifts,onShiftsChange,today,staff,sbSaveShift,reservatio
     if(!window.confirm("保存を実行しますか？"))return;
     const{dateStr,name,type,symbol,start,end,isNew}=cellEdit;
     const cur=getShift(dateStr);
-    const entry={name,type,symbol:type==="正社員"?symbol:"",start,end};
+    const entry={name,type,symbol:type==="正社員"?symbol:"",start,end,status:cellEdit.status||"確定"};
     const _wm=wishMemo(entry.symbol,cellEdit.wish);if(_wm!==undefined)entry.memo=_wm;
     if(isNew){
       _onSC({...shifts,[dateStr]:[...cur,entry]});
@@ -15399,7 +15415,7 @@ function ShiftCalendar({shifts,onShiftsChange,today,staff,sbSaveShift,reservatio
     // 希望休の上に入れた勤務を消す → 削除せず元の希望休に戻す
     if(wish!=null&&origSym!=="希"){
       if(!window.confirm(`勤務を消して、元の希望休（${wishLabel(wish)}）に戻しますか？`))return;
-      const back={name,type,symbol:"希",start:"",end:"",memo:wish};
+      const back={name,type,symbol:"希",start:"",end:"",memo:wish,status:(cur.find(s=>s.name===name)||{}).status||"確定"};
       _onSC({...shifts,[dateStr]:cur.map(s=>s.name===name?back:s)});
       if(DB.deleteAttendancePlan)DB.deleteAttendancePlan(dateStr,name).catch(e=>console.warn("[shift→wish] att del",e));
       setCellEdit(null);return;
@@ -15439,7 +15455,7 @@ function ShiftCalendar({shifts,onShiftsChange,today,staff,sbSaveShift,reservatio
           const existing=cur.find(s=>s.name===bulkName);
           if(existing&&!bulkOverwrite){skipped++;continue;}
           const type=staff.find(s=>s.name===bulkName)?.type||"正社員";
-          const entry={name:bulkName,type,symbol:type==="正社員"?bulkSymbol:"",start:bulkStart,end:bulkEnd};
+          const entry={name:bulkName,type,symbol:type==="正社員"?bulkSymbol:"",start:bulkStart,end:bulkEnd,status:existing?(existing.status||"確定"):"計画"};
           const _wm=wishMemo(entry.symbol,wishKeep(existing));if(_wm!==undefined)entry.memo=_wm;
           if(existing&&bulkOverwrite){
             next[ds]=cur.map(s=>s.name===bulkName?entry:s);registered++;
@@ -15468,7 +15484,7 @@ function ShiftCalendar({shifts,onShiftsChange,today,staff,sbSaveShift,reservatio
           const ex=cur.find(s=>s.name===bulkName);
           const w=wishKeep(ex);
           if(ex&&w!=null&&ex.symbol!=="希"){ // 希望休の上の勤務は削除せず元の希望休に戻す
-            const back={name:bulkName,type:ex.type,symbol:"希",start:"",end:"",memo:w};
+            const back={name:bulkName,type:ex.type,symbol:"希",start:"",end:"",memo:w,status:ex.status||"確定"};
             next[ds]=cur.map(s=>s.name===bulkName?back:s);
             delPromises.push(DB.saveShift(ds,bulkName,back));delCount++;
             continue;
@@ -15532,7 +15548,7 @@ function ShiftCalendar({shifts,onShiftsChange,today,staff,sbSaveShift,reservatio
           const timeMatch=val.match(/(\d{1,2}):(\d{2})-(\d{1,2}):(\d{2})/);
           if(timeMatch){start=`${String(timeMatch[1]).padStart(2,"0")}:${timeMatch[2]}`;end=`${String(timeMatch[3]).padStart(2,"0")}:${timeMatch[4]}`;}
           if(staffItem.type==="正社員"){symbol=val==="●"||val===""?"●":val;}
-          next[dateStr]=[...cur,{name:staffName,type:staffItem.type,symbol,start,end}];
+          next[dateStr]=[...cur,{name:staffName,type:staffItem.type,symbol,start,end,status:"計画"}];
         }
       }
       _onSC(next);alert("シフトCSVを取込みました");
@@ -15610,6 +15626,25 @@ function ShiftCalendar({shifts,onShiftsChange,today,staff,sbSaveShift,reservatio
   };
   // 背景色は常に曜日ベース（平日=白、土曜=青、日曜=赤、祝日=薄黄色）
   const getCellBg=(shift,dow,ds)=>getBaseBg(dow,ds);
+  /* ★2026-12-04 計画/確定：計画＝斜線＋破線（スタッフ画面・給与・勤怠には出ない） */
+  const planBg=(shift)=>shift&&shift.status==="計画"?{backgroundImage:"repeating-linear-gradient(135deg,rgba(245,158,11,.30) 0 4px,transparent 4px 8px)",outline:"1px dashed #f59e0b",outlineOffset:"-2px"}:{};
+  const pastPlanCnt=useMemo(()=>{let n=0;Object.keys(shifts||{}).forEach(d=>{if(d<today)(shifts[d]||[]).forEach(x=>{if(x.status==="計画")n++;});});return n;},[shifts,today]);
+  const[confOpen,setConfOpen]=useState(false);const[confFrom,setConfFrom]=useState("");const[confTo,setConfTo]=useState("");
+  const confTargets=useMemo(()=>{if(!confFrom||!confTo)return 0;let n=0;Object.keys(shifts||{}).forEach(d=>{if(d>=confFrom&&d<=confTo)(shifts[d]||[]).forEach(x=>{if(x.status==="計画")n++;});});return n;},[shifts,confFrom,confTo]);
+  const doConfirm=async()=>{
+    if(!confTargets){alert("この期間に計画の行はありません");return;}
+    if(!window.confirm(`${confFrom}〜${confTo} の計画 ${confTargets}件 を確定にします。スタッフの画面に表示されます。よろしいですか？`))return;
+    try{const rows=await DB.confirmShifts(confFrom,confTo);const set=new Set(rows.map(r=>r.date+"|"+r.staff_name));
+      const next={};Object.keys(shifts).forEach(d=>{next[d]=(shifts[d]||[]).map(x=>set.has(d+"|"+x.name)?{...x,status:"確定"}:x);});
+      onShiftsChange(next);alert(`✅ ${rows.length}件を確定にしました`);setConfOpen(false);
+    }catch(e){alert("確定に失敗しました: "+(e&&e.message||e));}
+  };
+  const[auOpen,setAuOpen]=useState(false);const[auFrom,setAuFrom]=useState("");const[auTo,setAuTo]=useState("");const[auStaff,setAuStaff]=useState("");const[auRows,setAuRows]=useState(null);
+  const AUF={symbol:"記号",start_time:"開始",end_time:"終了",memo:"メモ",status:"状態",date:"日付",staff_name:"名前"};
+  const auActor=(a)=>{a=String(a||"");if(a.indexOf("staff:")===0){try{return decodeURIComponent(a.slice(6));}catch(e){return a.slice(6);}}return a==="anon"?"スタッフ(希望入力)":a==="staff"?"管理(名前なし)":a==="system"?"システム":a;};
+  const auDesc=(r)=>{const d=r.diff||{};if(r.op==="UPDATE")return Object.keys(d).map(k=>`${AUF[k]||k}: ${(d[k]&&d[k].old)||"空"}→${(d[k]&&d[k].new)||"空"}`).join(" / ");
+    const f=[d.status,d.symbol,(d.start_time||d.end_time)?`${d.start_time||""}〜${d.end_time||""}`:"",d.memo].filter(Boolean).join(" ")||"(空)";return (r.op==="INSERT"?"追加: ":"削除: ")+f;};
+  const loadAudit=async()=>{if(!sb||!auFrom||!auTo)return;setAuRows(null);const{data,error}=await sb.rpc("shift_audit_list",{p_from:auFrom,p_to:auTo,p_staff:auStaff||null});if(error){alert("記録を読めませんでした: "+error.message);return;}setAuRows(data||[]);};
 
   return <div className="bg-white rounded-xl shadow-sm border border-gray-200 overflow-hidden">
     <div className="px-4 py-3 border-b border-gray-200 flex items-center justify-between flex-wrap gap-2" style={{background:"#D2B48C"}}>
@@ -15620,6 +15655,10 @@ function ShiftCalendar({shifts,onShiftsChange,today,staff,sbSaveShift,reservatio
         {viewYM!==todayYM&&<button onClick={()=>setViewYM(todayYM)} className="px-2 py-1 bg-blue-50 border border-blue-200 rounded text-xs font-semibold text-blue-700">今月</button>}
       </div>
       <div className="flex items-center gap-2">
+        {pastPlanCnt>0&&<span style={{background:"#dc2626",color:"#fff",fontSize:12,fontWeight:800,padding:"4px 10px",borderRadius:8}}>⚠ 過去日で「計画」のまま {pastPlanCnt}件</span>}
+        <span style={{fontSize:10,color:"#78350f"}}>斜線＝計画（スタッフ非表示）</span>
+        <button onClick={()=>{setConfFrom(viewYM+"-01");setConfTo(viewYM+"-"+String(dim).padStart(2,"0"));setConfOpen(true);}} className="px-3 py-1 rounded-lg text-xs font-semibold border" style={{background:"#2563eb",color:"#fff"}}>期間を確定</button>
+        <button onClick={()=>{setAuFrom(viewYM+"-01");setAuTo(viewYM+"-"+String(dim).padStart(2,"0"));setAuStaff("");setAuRows(null);setAuOpen(true);}} className="px-3 py-1 rounded-lg text-xs font-semibold border" style={{background:"#fff",color:"#475569"}}>変更記録</button>
         <button onClick={()=>setReorderMode(m=>!m)} className="px-3 py-1 rounded-lg text-xs font-semibold border" style={{background:reorderMode?"#7c3aed":"#f5f3ff",color:reorderMode?"#fff":"#7c3aed",borderColor:"#ddd6fe"}}>{reorderMode?"並替 完了":"↕ 並替"}</button>
         <button onClick={clearAllShifts} className="px-3 py-1 rounded-lg text-xs font-semibold border" style={{background:"#991b1b",color:"#fff"}}>全削除</button>
         <button onClick={()=>{setBulkNames([]);setBulkDows([1,2,3,4,5]);setBulkMode("delete");}} className="px-3 py-1 rounded-lg text-xs font-semibold border" style={{background:"#dc2626",color:"#fff"}}>一括削除</button>
@@ -15726,7 +15765,7 @@ function ShiftCalendar({shifts,onShiftsChange,today,staff,sbSaveShift,reservatio
                 borderRight:"1px solid #e5e7eb",borderBottom:"1px solid #e5e7eb",cursor:"pointer",
                 boxShadow:isToday?"inset 0 0 0 2px #f59e0b":"none",
                 color:shift?.symbol==="●"?"#1d4ed8":shift?.symbol==="公"?"#64748b":shift?.symbol==="希"?"#d97706":shift?.symbol==="有"?"#059669":shift?.symbol==="出"?"#7c3aed":"#d1d5db",
-                height:36,verticalAlign:"middle"
+                ...planBg(shift),height:36,verticalAlign:"middle"
               }}>{shift?getCellDisplay(shift,"正社員"):<span style={{color:"#e5e7eb",fontSize:14}}>+</span>}</td>;
             })}
           </tr>)}
@@ -15744,7 +15783,7 @@ function ShiftCalendar({shifts,onShiftsChange,today,staff,sbSaveShift,reservatio
                 minWidth:42,width:42,padding:"1px",textAlign:"center",background:bg,
                 borderRight:"1px solid #e5e7eb",borderBottom:"1px solid #e5e7eb",cursor:"pointer",
                 boxShadow:isToday?"inset 0 0 0 2px #f59e0b":"none",
-                height:36,verticalAlign:"middle"
+                ...planBg(shift),height:36,verticalAlign:"middle"
               }}>{shift?getCellDisplay(shift,"アルバイト"):<span style={{color:"#e5e7eb",fontSize:14}}>+</span>}</td>;
             })}
           </tr>)}
@@ -15818,6 +15857,26 @@ function ShiftCalendar({shifts,onShiftsChange,today,staff,sbSaveShift,reservatio
     </div>
 
     {/* セル編集モーダル（日毎のシフト内容設定） */}
+    {confOpen&&<div className="modal-overlay" onClick={()=>setConfOpen(false)}><div className="modal-box" style={{maxWidth:340,padding:20,borderRadius:16}} onClick={e=>e.stopPropagation()}>
+      <div style={{fontSize:15,fontWeight:800,marginBottom:10}}>期間を確定にする</div>
+      <div style={{display:"flex",gap:6,alignItems:"center",marginBottom:10}}><input type="date" value={confFrom} onChange={e=>setConfFrom(e.target.value)}/>〜<input type="date" value={confTo} onChange={e=>setConfTo(e.target.value)}/></div>
+      <div style={{fontSize:13,marginBottom:12}}>計画の行：<b>{confTargets}</b>件（確定にするとスタッフの画面に出ます）</div>
+      <div style={{display:"flex",gap:8}}><button onClick={doConfirm} style={{flex:1,padding:"10px",borderRadius:10,border:"none",background:"#2563eb",color:"#fff",fontWeight:700,cursor:"pointer"}}>確定にする</button><button onClick={()=>setConfOpen(false)} style={{padding:"10px 16px",borderRadius:10,border:"1px solid #e2e8f0",background:"#fff",cursor:"pointer"}}>戻る</button></div>
+    </div></div>}
+    {auOpen&&<div className="modal-overlay" onClick={()=>setAuOpen(false)}><div className="modal-box" style={{maxWidth:720,width:"96vw",padding:16,borderRadius:16,maxHeight:"88vh",overflow:"auto"}} onClick={e=>e.stopPropagation()}>
+      <div style={{fontSize:15,fontWeight:800,marginBottom:8}}>出勤簿の変更記録</div>
+      <div style={{display:"flex",gap:6,alignItems:"center",flexWrap:"wrap",marginBottom:8}}>
+        <input type="date" value={auFrom} onChange={e=>setAuFrom(e.target.value)}/>〜<input type="date" value={auTo} onChange={e=>setAuTo(e.target.value)}/>
+        <select value={auStaff} onChange={e=>setAuStaff(e.target.value)}><option value="">全員</option>{staff.map(x=><option key={x.name} value={x.name}>{x.name}</option>)}</select>
+        <button onClick={loadAudit} style={{padding:"6px 14px",borderRadius:8,border:"none",background:"#2563eb",color:"#fff",fontWeight:700,cursor:"pointer"}}>表示</button>
+        <button onClick={()=>setAuOpen(false)} style={{padding:"6px 12px",borderRadius:8,border:"1px solid #e2e8f0",background:"#fff",cursor:"pointer"}}>閉じる</button>
+      </div>
+      <div style={{fontSize:10,color:"#64748b",marginBottom:6}}>日付＝出勤簿の日付／時刻は日本時間／新しい順（最大2000件）</div>
+      {auRows==null?<div style={{fontSize:12,color:"#64748b"}}>「表示」を押してください</div>:auRows.length===0?<div style={{fontSize:12}}>該当する記録はありません</div>:
+      <table style={{width:"100%",fontSize:11,borderCollapse:"collapse"}}><thead><tr style={{background:"#f1f5f9",textAlign:"left"}}><th>記録時刻</th><th>日付</th><th>スタッフ</th><th>内容</th><th>操作者</th></tr></thead><tbody>
+        {auRows.map(r=><tr key={r.id} style={{borderBottom:"1px solid #e5e7eb",background:r.op==="DELETE"?"#fef2f2":"transparent"}}><td style={{whiteSpace:"nowrap"}}>{r.jst}</td><td style={{whiteSpace:"nowrap"}}>{r.date}</td><td style={{whiteSpace:"nowrap"}}>{r.staff_name}</td><td>{auDesc(r)}</td><td>{auActor(r.actor)}</td></tr>)}
+      </tbody></table>}
+    </div></div>}
     {cellEdit&&<div className="modal-overlay" onClick={()=>setCellEdit(null)}><div className="modal-box" style={{maxWidth:340,padding:0,borderRadius:16,overflow:"hidden"}} onClick={e=>e.stopPropagation()}>
       {/* ヘッダー */}
       <div style={{background:"#D2B48C",padding:"14px 20px",display:"flex",justifyContent:"space-between",alignItems:"center"}}>
@@ -15829,6 +15888,7 @@ function ShiftCalendar({shifts,onShiftsChange,today,staff,sbSaveShift,reservatio
       </div>
       <div style={{padding:"16px 20px"}}>
         {cellEdit.wish!=null&&(()=>{const l=wishLabel(cellEdit.wish);const c=l==="午前不可"?"#2563eb":l==="午後不可"?"#16a34a":"#dc2626";return <div style={{fontSize:12,fontWeight:700,color:c,marginBottom:12}}>希望休：{l}</div>;})()}
+        <div style={{marginBottom:14,display:"flex",gap:6,alignItems:"center",flexWrap:"wrap"}}><span style={{fontSize:12,fontWeight:700,color:"#475569"}}>状態</span>{["計画","確定"].map(v=>{const on=(cellEdit.status||"確定")===v;return <button key={v} onClick={()=>setCellEdit({...cellEdit,status:v})} style={{padding:"6px 14px",borderRadius:10,border:"1px solid "+(on?(v==="計画"?"#f59e0b":"#2563eb"):"#e2e8f0"),background:on?(v==="計画"?"#fef3c7":"#dbeafe"):"#fff",fontSize:12,fontWeight:700,color:on?(v==="計画"?"#b45309":"#1d4ed8"):"#64748b",cursor:"pointer"}}>{v}</button>;})}{(cellEdit.status||"確定")==="計画"&&<span style={{fontSize:10,color:"#b45309"}}>スタッフには見えません</span>}</div>
         {/* シフト種別選択（正社員のみ） */}
         {cellEdit.type==="正社員"&&<div style={{marginBottom:16}}>
           <label style={{fontSize:11,color:"#64748b",fontWeight:700,display:"block",marginBottom:8}}>出勤内容</label>
@@ -24265,12 +24325,14 @@ function App(){
   const[staff,setStaff]=useState(INIT_STAFF);
   const[attendance,setAttendance]=useState({});
   // ★ 2026-06-24: SPK月次アルバイト予算を箱(app_settings)へ自動保存（タブ非依存・シフト増減で即更新）。
+  /* ★2026-12-04 計画/確定：計画の行は出勤簿(ShiftCalendar)以外の画面・給与・勤怠・配車に渡さない */
+  const shiftsC=useMemo(()=>{const o={};Object.keys(shifts||{}).forEach(d=>{o[d]=(shifts[d]||[]).filter(x=>x.status!=="計画");});return o;},[shifts]);
   useEffect(()=>{
     if(!sb||!staff||!staff.length)return;
-    const byYm=_spkPartBudgetByMonth(staff,shifts);
+    const byYm=_spkPartBudgetByMonth(staff,shiftsC);
     const rows=Object.keys(byYm).map(ym=>({key:"labor_budget_spk_"+ym,value:String(byYm[ym])}));
     if(rows.length){try{sb.from("app_settings").upsert(rows,{onConflict:"key"}).then(()=>{}).catch(()=>{});}catch(e){}}
-  },[shifts,staff]);
+  },[shiftsC,staff]);
   const[vehicles,setVehicles]=useState(INIT_VEHICLES);
   /* ★2026-10-21 本部ダッシュボードから ?op=1 で開いたら、予約の読込後に OPシートを1回だけ開く（ボタンを押したのと同じ・?op 無しは従来どおり）
      ★2026-10-27 車両一覧(vehicles)の読込も待つ。旧: 予約が届いた瞬間に開き、車両が仮8台(INIT_VEHICLES)のまま loadTasks が走る
@@ -24804,12 +24866,12 @@ function App(){
       .on("postgres_changes",{event:"*",schema:"public",table:"tasks"},()=>{clearTimeout(window._taskRtDebounce);window._taskRtDebounce=setTimeout(()=>{refreshTopTasks();},1000);})
       .on("postgres_changes",{event:"INSERT",schema:"public",table:"shifts"},payload=>{
         const s=payload.new;if(!s||!s.date)return;
-        setShifts(prev=>{const n={...prev};if(!n[s.date])n[s.date]=[];const arr=n[s.date].filter(x=>x.name!==s.staff_name);arr.push({name:s.staff_name,symbol:s.symbol,start:s.start_time,end:s.end_time,memo:s.memo});n[s.date]=arr;return{...n};});
+        setShifts(prev=>{const n={...prev};if(!n[s.date])n[s.date]=[];const arr=n[s.date].filter(x=>x.name!==s.staff_name);arr.push({name:s.staff_name,symbol:s.symbol,start:s.start_time,end:s.end_time,memo:s.memo,status:s.status||"確定"});n[s.date]=arr;return{...n};});
         markDbSync("shifts");
       })
       .on("postgres_changes",{event:"UPDATE",schema:"public",table:"shifts"},payload=>{
         const s=payload.new;if(!s||!s.date)return;
-        setShifts(prev=>{const n={...prev};if(!n[s.date])n[s.date]=[];const arr=n[s.date].filter(x=>x.name!==s.staff_name);arr.push({name:s.staff_name,symbol:s.symbol,start:s.start_time,end:s.end_time,memo:s.memo});n[s.date]=arr;return{...n};});
+        setShifts(prev=>{const n={...prev};if(!n[s.date])n[s.date]=[];const arr=n[s.date].filter(x=>x.name!==s.staff_name);arr.push({name:s.staff_name,symbol:s.symbol,start:s.start_time,end:s.end_time,memo:s.memo,status:s.status||"確定"});n[s.date]=arr;return{...n};});
         markDbSync("shifts");
       })
       .on("postgres_changes",{event:"DELETE",schema:"public",table:"shifts"},payload=>{
@@ -25325,7 +25387,7 @@ function App(){
     {SB_ENABLED&&<div className="sync-desktop"><SyncBadge connected={sbConnected} online={isOnline}/></div>}
     {!isOnline&&<div style={{background:"#dc2626",color:"#fff",padding:"6px 12px",fontSize:12,fontWeight:700,textAlign:"center",zIndex:9999}}>⚠️ オフライン — 変更は復帰後に自動保存されます</div>}
     <PendingResBanner onChanged={()=>{try{silentRefresh();}catch(e){}}}/>
-    {showOP&&<OPErrorBoundary><OPScreen reservations={data} today={today} shifts={shifts} fleet={fleet} onFleetChange={setFleetSync} onClose={()=>{setShowOP(false);refreshTopTasks();}} onGoFleet={()=>setShowFloatFleet(f=>!f)} vehicles={vehicles} staff={staff} resOpts={resOpts} sheetPlaces={sheetPlaces} onUpdateSheetPlaces={saveSheetPlaces} repeaterMap={repeaterInfo.isRepeater} jalanPay={jalanPay} isJPaidFn={isJPaidFn} extraPayFn={extraPayFn} cancelledIdsRef={cancelledIdsRef} onCancelReservation={cancelReservation} onTaskChange={refreshTopTasks} maintenance={maintenance}/></OPErrorBoundary>}
+    {showOP&&<OPErrorBoundary><OPScreen reservations={data} today={today} shifts={shiftsC} fleet={fleet} onFleetChange={setFleetSync} onClose={()=>{setShowOP(false);refreshTopTasks();}} onGoFleet={()=>setShowFloatFleet(f=>!f)} vehicles={vehicles} staff={staff} resOpts={resOpts} sheetPlaces={sheetPlaces} onUpdateSheetPlaces={saveSheetPlaces} repeaterMap={repeaterInfo.isRepeater} jalanPay={jalanPay} isJPaidFn={isJPaidFn} extraPayFn={extraPayFn} cancelledIdsRef={cancelledIdsRef} onCancelReservation={cancelReservation} onTaskChange={refreshTopTasks} maintenance={maintenance}/></OPErrorBoundary>}
     {delaySumTask&&<ColDelayModal task={delaySumTask} onClose={()=>setDelaySumTask(null)}/>}
     {parkSumTask&&<ParkReqModal task={parkSumTask} onClose={()=>setParkSumTask(null)}/>}
     {showSqFailed&&<SqFailedModal onClose={()=>setShowSqFailed(false)} onResolved={()=>setSqFailedRefreshKey(k=>k+1)} preloadedItems={sqfPreload}/>}
@@ -25441,7 +25503,7 @@ function App(){
                   <button className="tbBlink" onClick={()=>window.open("https://nosh2318.github.io/spk-task/company3d.html","_blank")} style={{padding:"8px 16px",borderRadius:12,border:"1.5px solid #22d3ee",cursor:"pointer",background:"linear-gradient(135deg,#0e7490,#0891b2)",color:"#fff",fontSize:13,fontWeight:800}}>📊 リアルタイム/チーム状況</button>
                   <button onClick={()=>window.open("forecast.html?store=spk&view=chart","_blank")} style={{padding:"8px 16px",borderRadius:12,border:"none",cursor:"pointer",background:"linear-gradient(135deg,#065f46,#059669)",color:"#fff",fontSize:13,fontWeight:700,boxShadow:"0 2px 8px rgba(5,150,105,.3)"}}>📈 実績/予測チャート</button>
                   {(()=>{
-                    const _ts=shifts[today]||[];
+                    const _ts=shiftsC[today]||[];
                     const _off=new Set(["公","希","有","出"]);
                     const _on=_ts.filter(s=>!_off.has(s.symbol));
                     if(!_on.length)return <div style={{display:"flex",alignItems:"center",gap:8,padding:"8px 14px",borderRadius:12,background:"#f1f5f9",border:"1px solid #cbd5e1",fontSize:12,color:"#64748b",fontWeight:700}}>👥 本日出勤者なし</div>;
@@ -25513,7 +25575,7 @@ function App(){
                 const _wLinkedPlates=new Set(Object.keys(_wRetByPlate).filter(p=>_wWashPlates.has(p)));
                 const dt=new Date(sec.date);const WK=["日","月","火","水","木","金","土"];
                 const dateLabel=(dt.getMonth()+1)+"/"+dt.getDate()+"("+WK[dt.getDay()]+")";
-                const dayShifts=(shifts[sec.date]||[]).filter(s=>s.type==="アルバイト"||s.symbol==="●");
+                const dayShifts=(shiftsC[sec.date]||[]).filter(s=>s.type==="アルバイト"||s.symbol==="●");
                 const done=sec.tasks.filter(t=>t.done).length;
                 const openSet=personAccOpen[sec.label]||{};
                 const toggle=(p)=>setPersonAccOpen(prev=>({...prev,[sec.label]:{...(prev[sec.label]||{}),[p]:!(prev[sec.label]||{})[p]}}));
@@ -25817,11 +25879,11 @@ function App(){
             </div>;
           })()}
           {tab==="customer"&&<CustomerList data={data}/>}
-          {tab==="todo"&&window.TodoTab&&React.createElement(window.TodoTab,{store:"spk",sb:sb,label:"札幌店",hostStaff:staff,hostShifts:shifts})}
+          {tab==="todo"&&window.TodoTab&&React.createElement(window.TodoTab,{store:"spk",sb:sb,label:"札幌店",hostStaff:staff,hostShifts:shiftsC})}
           {tab==="import"&&<CSVPanel onImport={imp} onUpdatePlaces={updatePlaces} dataCount={data.length} pendingPlaces={pendingPlaces} onSetPendingPlaces={setPendingPlaces} files={csvFiles} setFiles={setCsvFiles} logs={csvLogs} setLogs={setCsvLogs} placeLogs={csvPlaceLogs} setPlaceLogs={setCsvPlaceLogs}/>}
           {tab==="staff"&&<PASGuard label="スタッフ情報"><StaffManager staff={staff} onStaffChange={setStaffSync} onDeleteStaff={async(name)=>{try{await DB.deleteStaff(name);/* 旧名シフト・勤怠を清掃 */if(sb){sb.from("shifts").delete().eq("staff_name",name).then(()=>console.log("[staff] shifts清掃:",name));sb.from("spk_attendance").delete().eq("staff_name",name).then(()=>console.log("[staff] attendance清掃:",name));}}catch(e){console.error("deleteStaff error:",e);}}}/></PASGuard>}
           {tab==="shift"&&<ShiftCalendar shifts={shifts} onShiftsChange={setShiftsSync} today={today} staff={staff} sbSaveShift={DB.saveShift} reservations={data} onStaffReorder={setStaffSync}/>}
-          {tab==="attendance"&&<PASGuard label="給与計算"><AttendanceManager shifts={shifts} staff={staff} today={today} attendance={attendance} onAttendanceChange={setAttendance}/></PASGuard>}
+          {tab==="attendance"&&<PASGuard label="給与計算"><AttendanceManager shifts={shiftsC} staff={staff} today={today} attendance={attendance} onAttendanceChange={setAttendance}/></PASGuard>}
           {tab==="fleet"&&<FleetTimeline data={data} fleet={fleet} onFleetChange={setFleetSync} today={today} maintenance={maintenance} onMaintenanceChange={setMaintenance} vehicles={vehicles} vehicleClasses={vehicleClasses} onAddReservation={addReservation} onBulkAddReservation={bulkAddReservation} onCancelReservation={cancelReservation} onReassignVehicle={reassignVehicle} onSwapVehicles={swapVehiclesBatch} onUpdateReservation={updateReservation} unassignedReasons={unassignedReasons} onVehicleDetail={(code)=>{setHighlightVehicle(code);setTab("vehicle");setTimeout(()=>setHighlightVehicle(null),3000);}}/>}
           {tab==="tire"&&<TireTab vehicles={vehicles} vehicleClasses={vehicleClasses}/>}
           {tab==="vehicle"&&<VehicleTab vehicles={vehicles} onVehiclesChange={setVehiclesSync} vehicleClasses={vehicleClasses} onDeleteVehicle={(code)=>{DB.deleteVehicle(code);const nf={...fleetRefApp.current};let cleaned=false;Object.entries(nf).forEach(([rid,vc])=>{if(vc===code){delete nf[rid];cleaned=true;}});if(cleaned){setFleet(nf);fleetRefApp.current=nf;markLocalChange("fleet");DB.upsertFleet(nf,fleetRefApp.current).catch(e=>console.error("fleet cleanup error:",e));}}} hmCars={hmCars} hmCarData={hmCarData} hmLogs={hmLogs} hmClasses={hmClasses} hmReload={hmReload} highlightVehicle={highlightVehicle} maintenance={maintenance} onMaintenanceChange={setMaintenance} data={data} fleet={fleet}/>}
@@ -26691,7 +26753,7 @@ function VehicleRankingTab({vehicles,data,fleet,store}){
     </details>
   </div>;
 }
-const APP_VERSION="v4.7.762";
+const APP_VERSION="v4.7.763";
 // ★ 2026-05-11: APP起動時にDBへ現在バージョンを記録（GAS監視→Slack通知用）
 setTimeout(async function(){
   try{
