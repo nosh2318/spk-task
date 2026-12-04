@@ -143,6 +143,31 @@ rep('／リース料・保険料＝車両リストの金額×その月の稼働�
 rep('PL のリース料・保険料は、この計算を月ごとの稼働車で出しています（PL の車検・点検は実費）。',
     '\'+(STORE==="nha"?\'PL の保険料は、この計算を月ごとの稼働車で出しています（PL のリース料・車検・点検は手入力の実額）。\':\'PL のリース料・保険料は、この計算を月ごとの稼働車で出しています（PL の車検・点検は実費）。\')+\'')
 
+# 地代家賃も枠を複数（オーナー 12/04「地代家賃は複数作れるように」）：給与枠と同じ作りを「枠のある科目」FR に一般化
+rep('  const SAL="給与手当", SAL_DEF=["アルバイト","社員","本部"];',
+    '  const SAL="給与手当", SAL_DEF=["アルバイト","社員","本部"];\n'
+    '  // 枠のある科目（オーナー 2026-12-04「地代家賃は複数作れるように」）：科目の値＝各枠の合計（給与手当は会計分も足す）。枠は account「科目/<枠名>」\n'
+    '  const FR={"給与手当":SAL_DEF,"地代家賃":[]};\n'
+    '  function frNames(D,a){const n=(FR[a]||[]).slice();(D.manRows||[]).forEach(r=>{const s=String(r.account||"");if(s.indexOf(a+"/")===0){const x=s.slice(a.length+1);if(x&&n.indexOf(x)<0)n.push(x);}});return n;}')
+rep('        if(a===SAL)salNames(D).forEach(n=>{const v=mn(SAL+"/"+n)||0;o[SAL+"/"+n]=v;o[a]+=v;});}',
+    '        if(FR[a])frNames(D,a).forEach(n=>{const v=mn(a+"/"+n)||0;o[a+"/"+n]=v;o[a]+=v;});}')
+rep('      else if(k==="man"){o[a]=mn(a)||0;}',
+    '      else if(k==="man"){o[a]=mn(a)||0;if(FR[a])frNames(D,a).forEach(n=>{const v=mn(a+"/"+n)||0;o[a+"/"+n]=v;o[a]+=v;});}')
+rep('(k==="man"||k==="mix")&&a!==SAL?', '(k==="man"||k==="mix")&&!FR[a]?')
+rep('if((k==="man"||k==="mix")&&a!==SAL){', 'if((k==="man"||k==="mix")&&!FR[a]){')
+rep('      if(a===SAL){\n        salNames(PLD).forEach(n=>{const ac=SAL+"/"+n,',
+    '      if(FR[a]){\n        frNames(PLD,a).forEach(n=>{const ac=a+"/"+n,')
+rep('<input id="salNew" class="fn-sal" maxlength="20" placeholder="枠の名前（例：パート）"> <button class="btn" id="salAdd">＋給与枠</button>',
+    '<input class="fn-sal fn-frnew" maxlength="20" placeholder="\'+(a===SAL?\'枠の名前（例：パート）\':\'枠の名前（例：事務所・ヤード）\')+\'"> <button class="btn fn-fradd" data-fr="\'+esc(a)+\'">＋\'+(a===SAL?\'給与枠\':\'家賃枠\')+\'</button>')
+rep('    $("salAdd").onclick=addSal;', '    body.querySelectorAll(".fn-fradd").forEach(b=>b.onclick=()=>addFr(b.dataset.fr,b));')
+rep('  async function addSal(){\n    const el=$("salNew"), n=(el&&el.value||"").trim();',
+    '  async function addFr(a,b){\n    const el=b&&b.parentNode&&b.parentNode.querySelector(".fn-frnew"), n=(el&&el.value||"").trim();')
+rep('    if(salNames(PLD).indexOf(n)>=0)', '    if(frNames(PLD,a).indexOf(n)>=0)')
+rep('    const b=$("salAdd"); if(b)b.disabled=true;', '    if(b)b.disabled=true;')
+rep('p_ym:PL_FY+"-10",p_account:SAL+"/"+n,p_amount:null});', 'p_ym:PL_FY+"-10",p_account:a+"/"+n,p_amount:null});')
+rep('PLD.manRows.push({id:data.id,ym:PL_FY+"-10",account:SAL+"/"+n,amount:null});', 'PLD.manRows.push({id:data.id,ym:PL_FY+"-10",account:a+"/"+n,amount:null});')
+rep('setStatus("給与枠「"+n+"」を追加しました");', 'setStatus((a===SAL?"給与枠":"家賃枠")+"「"+n+"」を追加しました");')
+
 left = [m.group(0) for m in re.finditer(r'bt_[a-z_0-9]+|BUDDICA|tourism', s)]
 open(dst, "w", encoding="utf-8").write(s)
 print("残り:", sorted(set(left)))
