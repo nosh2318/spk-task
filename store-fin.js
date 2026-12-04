@@ -240,22 +240,22 @@ window.FIN=(function(){
     const sumM=f=>M.map((m,i)=>f(m,i)), tot=a=>a.reduce((s,v)=>s+v,0), cell=v=>'<td'+(v?'':' class="z"')+'>'+num(v)+'</td>';
     const all=sumM((m,i)=>R[i].o._acctAll), inn=sumM((m,i)=>R[i].o._acctIn), dif=all.map((v,i)=>v-inn[i]), bad=dif.some(v=>v!==0);
     const amt=(c,m)=>(PLD.A[c]&&PLD.A[c][m]&&PLD.A[c][m].all)||0;
-    let h='<h4 class="fn-h">🔎 会計・カードの照合 '+(bad?'<span class="fn-st ng">⚠️ 差があります</span>':'<span class="fn-st ok">✅ 全額 PL に入っています</span>')+'</h4>'
-      +'<div class="fn-tw"><table class="fn-t fn-m"><thead><tr><th></th>'+M.map(m=>'<th>'+(+m.slice(5))+'月</th>').join('')+'<th>合計</th></tr></thead><tbody>'
-      +'<tr><th>会計・カード合計（店舗支出と同じ）</th>'+all.map(cell).join('')+'<td class="b">'+num(tot(all))+'</td></tr>'
-      +'<tr><th>PL に入った額</th>'+inn.map(cell).join('')+'<td class="b">'+num(tot(inn))+'</td></tr>'
-      +'<tr class="tot"><th>差</th>'+dif.map(cell).join('')+'<td class="b">'+num(tot(dif))+'</td></tr>';
+    // 照合の行は PL と同じ表に入れる（月の列を PL とそろえる・オーナー 2026-12-04「各数字の月の列と縦軸合わせて」全店）
+    const TH='<th style="white-space:normal;max-width:18em">';
+    let h='<tr class="fn-rch"><th colspan="'+(M.length+2)+'" style="position:static;text-align:left;background:#fff;padding:18px 8px 6px;white-space:normal"><span class="fn-h" style="margin:0">🔎 会計・カードの照合</span> '+(bad?'<span class="fn-st ng">⚠️ 差があります</span>':'<span class="fn-st ok">✅ 全額 PL に入っています</span>')+'</th></tr>'
+      +'<tr>'+TH+'会計・カード合計（店舗支出と同じ）</th>'+all.map(cell).join('')+'<td class="b">'+num(tot(all))+'</td></tr>'
+      +'<tr>'+TH+'PL に入った額</th>'+inn.map(cell).join('')+'<td class="b">'+num(tot(inn))+'</td></tr>'
+      +'<tr class="tot">'+TH+'差</th>'+dif.map(cell).join('')+'<td class="b">'+num(tot(dif))+'</td></tr>';
     // 例外①：科目の割当がない（雑費に入れた）／例外②：車両リストの金額と同じ行に入る（二重になっていないか確認）
     const ex=[];
     unmapped(PLD).forEach(c=>{const v=sumM(m=>amt(c,m));if(tot(v))ex.push(['「'+c+'」→ 雑費に入れました（科目の割当なし）',v]);});
     Object.keys(OVERLAP).forEach(c=>{const v=sumM(m=>amt(c,m));if(tot(v))ex.push(['「'+c+'」→ '+OVERLAP[c]+'（車両リストの'+OVERLAP[c]+'と二重になっていないか確認）',v]);});
-    ex.forEach(([t,v])=>{h+='<tr class="ex"><th>⚠️ '+esc(t)+'</th>'+v.map(cell).join('')+'<td class="b">'+num(tot(v))+'</td></tr>';});
-    h+='</tbody></table></div>';
+    ex.forEach(([t,v])=>{h+='<tr class="ex">'+TH+'⚠️ '+esc(t)+'</th>'+v.map(cell).join('')+'<td class="b">'+num(tot(v))+'</td></tr>';});
     // 期の外（起算前）の会計・カード
     let before=0; Object.keys(PLD.A).forEach(c=>Object.keys(PLD.A[c]).forEach(m=>{if(m<PL_START+'-10')before+=PLD.A[c][m].all||0;}));
-    h+='<div class="fn-note">'+(ex.length?'例外の科目は上の ⚠️ の行です。会計の科目を直すか、PL の割当を決めると消えます。':'例外の科目はありません。')
+    const note='<div class="fn-note">'+(ex.length?'例外の科目は上の ⚠️ の行です。会計の科目を直すか、PL の割当を決めると消えます。':'例外の科目はありません。')
       +(before&&PL_FY===PL_START?'　起算（2026年10月）より前の会計・カード '+yen(before)+' は PL の期の外です（店舗支出の前の期にも出ません）。':'')+'</div>';
-    return h;
+    return {rows:h,note};
   }
   async function showPL(){
     const body=$("finPL"); if(!body)return;
@@ -293,8 +293,9 @@ window.FIN=(function(){
       h+='<tr class="tot fn-cost-group"><th>'+plCostBadge(group)+' 合計</th>'
         +monthly.map(n=>'<td>'+num(n)+'</td>').join('')+'<td class="b">'+num(total)+'</td></tr>';
     }
-    h+='</tbody></table></div><div class="fn-note">出所：売上・OTA手数料＝'+STORE+'_mtg_h2（'+esc(PLD.gen||'')+'）・会計＝'+STORE+'_accounting・車両＝車両マスタ×稼働フラグ・手入力＝store_pl_manual。'+(STORE==="spk"?'売上原価の自動分＝協力会社車の協力費（1日の協力費×返却月の予約日数）。協力費の支払いを出納帳・カードにも入れると二重になります（外注費などに入る）。':'')+(PL_UNK.size?'⚠️ OTAか直販か決まっていないチャネル（手数料に入れていません）：'+esc([...PL_UNK].join('・'))+'。':'')+'車両の金額は今の登録値で各月を計算します。'
-      +'</div>'+reconHtml(M,R);
+    const RC=reconHtml(M,R);
+    h+=RC.rows+'</tbody></table></div><div class="fn-note">出所：売上・OTA手数料＝'+STORE+'_mtg_h2（'+esc(PLD.gen||'')+'）・会計＝'+STORE+'_accounting・車両＝車両マスタ×稼働フラグ・手入力＝store_pl_manual。'+(STORE==="spk"?'売上原価の自動分＝協力会社車の協力費（1日の協力費×返却月の予約日数）。協力費の支払いを出納帳・カードにも入れると二重になります（外注費などに入る）。':'')+(PL_UNK.size?'⚠️ OTAか直販か決まっていないチャネル（手数料に入れていません）：'+esc([...PL_UNK].join('・'))+'。':'')+'車両の金額は今の登録値で各月を計算します。'
+      +'</div>'+RC.note;
     body.innerHTML=h;
     $("plFy").onchange=e=>{PL_FY=+e.target.value;renderPL();};
     body.querySelectorAll(".fn-fradd").forEach(b=>b.onclick=()=>addFr(b.dataset.fr,b));
