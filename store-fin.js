@@ -198,7 +198,7 @@ window.FIN=(function(){
   // 給与枠（オーナー指示 2026-11-20「給与枠を追加できるように アルバイト 社員 本部 など」）：給与手当＝会計の給与手当＋各枠の合計。枠は bt_pl_manual の account「給与手当/<枠名>」
   const SAL="給与手当", SAL_DEF=["アルバイト","社員","本部"];
   // 枠のある科目（オーナー 2026-12-04「地代家賃は複数作れるように」）：科目の値＝各枠の合計（給与手当は会計分も足す）。枠は account「科目/<枠名>」
-  const FR={"給与手当":SAL_DEF,"地代家賃":[]};
+  const FR={"給与手当":SAL_DEF,"地代家賃":[],"リース料":[]};   // リース料の枠（オーナー 2026-12-04「札幌 那覇 リース に追加枠を」）：リース料＝車両リストの自動分（那覇は手入力）＋各枠
   function frNames(D,a){const n=(FR[a]||[]).slice();(D.manRows||[]).forEach(r=>{const s=String(r.account||"");if(s.indexOf(a+"/")===0){const x=s.slice(a.length+1);if(x&&n.indexOf(x)<0)n.push(x);}});return n;}
   function salNames(D){const n=SAL_DEF.slice();(D.manRows||[]).forEach(r=>{const a=String(r.account||"");if(a.indexOf(SAL+"/")===0){const x=a.slice(SAL.length+1);if(x&&n.indexOf(x)<0)n.push(x);}});return n;}
   const FEE_H=0.18, OTA_CH=new Set(["じゃらん","楽天","SKYTICKET","レンタカー.COM","RC","J","R","S","O","A","G","TBR","たびらい","エアトリ","GOGOOUT"]), DIRECT_CH=new Set(["自社HP","直予約","SP(スタッフ)","KEYDROP","HANDYMAN","HP","DIRECT","SP",""]), PL_UNK=new Set();   // OTA手数料：OTA 売上×18%（APP の損益と同じ許可リスト J・R・S・O・RC・G＋エアトリ A・たびらい）。mtg_h2 のチャネル名を大文字で照合。どちらにも無いチャネルは手数料に入れず PL に名前を出す
@@ -220,7 +220,7 @@ window.FIN=(function(){
     const ac=cs=>{const v=(cs||[]).reduce((s,c)=>s+((D.A[c]&&D.A[c][ym]&&D.A[c][ym].all)||0),0);used+=v;return v;};
     PL.forEach(([a,k,x,y])=>{
       if(k==="auto"){o[a]=a==="売上高"?((D.sales[ym]&&D.sales[ym].tot_r)||0):Math.round(D.fee[ym]||0)+ac(x);auto[a]=o[a];}
-      else if(k==="veh"){o[a]=Math.round(vc[x])+ac(y);auto[a]=o[a];}
+      else if(k==="veh"){o[a]=Math.round(vc[x])+ac(y);auto[a]=o[a];if(FR[a])frNames(D,a).forEach(n=>{const v=mn(a+"/"+n)||0;o[a+"/"+n]=v;o[a]+=v;});}
       else if(k==="mix"){auto[a]=ac(x)+(a==="雑費"?ac(unmapped(D)):0);o[a]=auto[a]+(mn(a)||0);
         if(FR[a])frNames(D,a).forEach(n=>{const v=mn(a+"/"+n)||0;o[a+"/"+n]=v;o[a]+=v;});}
       else if(k==="man"){o[a]=mn(a)||0;if(FR[a])frNames(D,a).forEach(n=>{const v=mn(a+"/"+n)||0;o[a+"/"+n]=v;o[a]+=v;});}
@@ -278,16 +278,16 @@ window.FIN=(function(){
     PL.forEach(([a,k])=>{
       const group=plCostGroup(a,k);
       const tot=R.reduce((s,r)=>s+(r.o[a]||0),0), cls=k==="calc"?(a==="営業利益"?"tot pf":"tot"):(k==="auto"||k==="veh"||k==="welf"||k==="adop")?"a":k==="mix"?"m":"w";
-      h+='<tr class="'+cls+'"><th>'+esc(a)+(group?' '+(k==="adop"?plCostBadge(group):plCostSelect(a,group)):'')+(k==="auto"||k==="veh"||k==="welf"||k==="adop"?' <small>自動</small>':'')+((k==="man"||k==="mix")&&!FR[a]?' '+'<button class="fn-cp fn-rcp" data-rcp="'+esc(a)+'" title="この科目の手入力を、右の空いている月にコピーします（入っている月はそのまま）">→</button>':'')+'</th>';
+      h+='<tr class="'+cls+'"><th>'+esc(a)+(group?' '+(k==="adop"?plCostBadge(group):plCostSelect(a,group)):'')+(k==="auto"||k==="veh"||k==="welf"||k==="adop"?' <small>自動</small>':'')+((k==="man"||k==="mix")&&(!FR[a]||a==="リース料")?' '+'<button class="fn-cp fn-rcp" data-rcp="'+esc(a)+'" title="この科目の手入力を、右の空いている月にコピーします（入っている月はそのまま）">→</button>':'')+'</th>';
       R.forEach((r,i)=>{const m=M[i],v=r.o[a]||0;
-        if((k==="man"||k==="mix")&&!FR[a]){const mv=PLD.MAN[m+':'+a], au=r.auto[a]||0;
+        if((k==="man"||k==="mix")&&(!FR[a]||a==="リース料")){const mv=PLD.MAN[m+':'+a], au=r.auto[a]||0;
           h+='<td>'+(k==="mix"&&au?'<div class="au" title="会計・カードの合計">'+num(au)+'</div>':'')+(CAN_EDIT?'<input class="fn-in pl" inputmode="numeric" data-ym="'+m+'" data-ac="'+esc(a)+'" value="'+(mv!=null?num(mv):'')+'">':(mv!=null?num(mv):''))+'</td>';}
         else h+='<td class="'+(v<0?'neg':'')+'">'+(k==="calc"&&v<0?'('+num(-v)+')':num(v))+'</td>';});
       h+='<td class="b'+(tot<0?' neg':'')+'">'+(tot<0?'('+num(-tot)+')':num(tot))+'</td></tr>';
       if(FR[a]){
         frNames(PLD,a).forEach(n=>{const ac=a+"/"+n, st=R.reduce((s,r)=>s+(r.o[ac]||0),0);
           h+='<tr class="w sub"><th>└ '+esc(n)+' '+'<button class="fn-cp fn-rcp" data-rcp="'+esc(ac)+'" title="この科目の手入力を、右の空いている月にコピーします（入っている月はそのまま）">→</button>'+'</th>'+M.map(m=>{const mv=PLD.MAN[m+':'+ac];return '<td><input class="fn-in pl" inputmode="numeric" data-ym="'+m+'" data-ac="'+esc(ac)+'" value="'+(mv!=null?num(mv):'')+'"></td>';}).join('')+'<td class="b">'+num(st)+'</td></tr>';});
-        h+='<tr class="w sub"><th colspan="14"><input class="fn-sal fn-frnew" maxlength="20" placeholder="'+(a===SAL?'枠の名前（例：パート）':'枠の名前（例：事務所・ヤード）')+'"> <button class="btn fn-fradd" data-fr="'+esc(a)+'">＋'+(a===SAL?'給与枠':'家賃枠')+'</button></th></tr>';
+        h+='<tr class="w sub"><th colspan="14"><input class="fn-sal fn-frnew" maxlength="20" placeholder="'+(a===SAL?'枠の名前（例：パート）':a==="リース料"?'枠の名前（例：社用車・送迎車）':'枠の名前（例：事務所・ヤード）')+'"> <button class="btn fn-fradd" data-fr="'+esc(a)+'">＋'+(a===SAL?'給与枠':a==="リース料"?'リース枠':'家賃枠')+'</button></th></tr>';
       }});
     for(const {group,monthly,total} of groupRows){
       h+='<tr class="tot fn-cost-group"><th>'+plCostBadge(group)+' 合計</th>'
@@ -372,7 +372,7 @@ window.FIN=(function(){
     if(b)b.disabled=false;
     if(error||!data){setStatus("追加できませんでした："+((error&&error.message)||""));return;}
     PLD.manRows.push({id:data.id,ym:PL_FY+"-10",account:a+"/"+n,amount:null});
-    renderPL(); setStatus((a===SAL?"給与枠":"家賃枠")+"「"+n+"」を追加しました");
+    renderPL(); setStatus((a===SAL?"給与枠":a==="リース料"?"リース枠":"家賃枠")+"「"+n+"」を追加しました");
   }
   // 手入力1セルだけ書く（id＝'YYYY-MM:科目'）。空欄に戻す＝null（行は消さない）
   document.addEventListener("change",async ev=>{

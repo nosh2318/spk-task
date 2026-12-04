@@ -83,8 +83,8 @@ rep('localStorage.setItem("bt_upc_cfg",', 'localStorage.setItem(STORE+"_upc_cfg"
 rep('localStorage.removeItem("bt_upc_cfg")', 'localStorage.removeItem(STORE+"_upc_cfg")')
 
 # 数値計画（このページには無い）用の関数は呼ばれないので外す
-rep('return {showFleet,showSpend,showPL,showVPL,showCPL,showUPC,summary,planFleetCosts,planPLExpenses};',
-    'return {showFleet,showSpend,showPL,showVPL,showCPL,showUPC,summary};')
+rep('return {showPLS,showFleet,showSpend,showPL,showVPL,showCPL,showUPC,summary,planFleetCosts,planPLExpenses};',
+    'return {showPLS,showFleet,showSpend,showPL,showVPL,showCPL,showUPC,summary};')
 i = s.index('  async function planDailyRates(')
 j = s.index('  // ===== 車両別損益')
 s = s[:i] + s[j:]
@@ -187,6 +187,17 @@ rep('(k==="auto"||k==="veh"||k==="welf")?"a"', '(k==="auto"||k==="veh"||k==="wel
 rep('(k==="auto"||k==="veh"||k==="welf"?\' <small>自動</small>\'', '(k==="auto"||k==="veh"||k==="welf"||k==="adop"?\' <small>自動</small>\'')
 rep("(group?' '+plCostSelect(a,group):'')", "(group?' '+(k===\"adop\"?plCostBadge(group):plCostSelect(a,group)):'')")
 rep('＋会計の支払手数料／法定福利費', '＋会計の支払手数料／広告運用＝広告宣伝費×20%／法定福利費')
+
+
+# リース料の枠（オーナー 12/04「札幌 那覇 リース に追加枠を」）：リース料＝車両リストの自動分（那覇は手入力）＋各枠。親の行はそのまま
+rep('  const FR={"給与手当":SAL_DEF,"地代家賃":[]};',
+    '  const FR={"給与手当":SAL_DEF,"地代家賃":[],"リース料":[]};   // リース料の枠（オーナー 2026-12-04「札幌 那覇 リース に追加枠を」）：リース料＝車両リストの自動分（那覇は手入力）＋各枠')
+rep('      else if(k==="veh"){o[a]=Math.round(vc[x])+ac(y);auto[a]=o[a];}',
+    '      else if(k==="veh"){o[a]=Math.round(vc[x])+ac(y);auto[a]=o[a];if(FR[a])frNames(D,a).forEach(n=>{const v=mn(a+"/"+n)||0;o[a+"/"+n]=v;o[a]+=v;});}')
+rep('(k==="man"||k==="mix")&&!FR[a]', '(k==="man"||k==="mix")&&(!FR[a]||a==="リース料")', 2)
+rep("(a===SAL?'枠の名前（例：パート）':'枠の名前（例：事務所・ヤード）')", "(a===SAL?'枠の名前（例：パート）':a===\"リース料\"?'枠の名前（例：社用車・送迎車）':'枠の名前（例：事務所・ヤード）')")
+rep("(a===SAL?'給与枠':'家賃枠')", "(a===SAL?'給与枠':a===\"リース料\"?'リース枠':'家賃枠')")
+rep('setStatus((a===SAL?"給与枠":"家賃枠")', 'setStatus((a===SAL?"給与枠":a==="リース料"?"リース枠":"家賃枠")')
 
 left = [m.group(0) for m in re.finditer(r'bt_[a-z_0-9]+|BUDDICA|tourism', s)]
 open(dst, "w", encoding="utf-8").write(s)
