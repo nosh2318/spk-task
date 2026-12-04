@@ -69,7 +69,7 @@ html,body{margin:0;background:var(--color-bg)}
     catch(e){console.error('[loader]',id,e);s.status='error';s.message=String(e&&e.message||e);s.data=[]}
     ver++;
   }
-  const IDS={main:['ad_hdm','ad_live','ad_meta','ad_now','ad_now_c','main_hdm','sales_hdm','sess_tkm'],bt:['ad_bt','main_tkm','sales_tkm']};
+  const IDS={main:['ad_hdm','ad_live','ad_meta','ad_now','ad_now_c','main_hdm','sales_hdm','sess_tkm','util_hdm','own_hdm','rep_cust','rep_m'],bt:['ad_bt','main_tkm','sales_tkm','util_tkm','own_tkm']};
   const ALL=IDS.main.concat(IDS.bt);
   /* 文字は textContent で出す（例外メッセージ等をマークアップにしない）。login=true の時だけ管理APPへのリンクを足す */
   function line(msg,login){const e=document.getElementById('mkd-status');if(!e)return;e.textContent=msg;if(login){const a=document.createElement('a');a.href='index.html';a.target='_blank';a.rel='noopener';a.textContent='管理APPでログインしてから、この画面を開き直してください。';e.append(' ',a)}}
