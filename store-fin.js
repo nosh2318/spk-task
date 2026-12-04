@@ -149,8 +149,8 @@ window.FIN=(function(){
     ["リース料","veh","lease"],["保険料","veh","ins",["保険料"]],["車検","mix",["車検費"]],["点検","mix",["点検費"]],
     ["整備費用","mix",["車両整備費","修理費"]],["雑費","mix",["雑費","その他"]],
     ["販管費合計","calc"],["営業利益","calc"]];
-  const WEL_RATE=0.15;   // 那覇：法定福利費＝給与手当（会計＋各枠）×15%。リース料は手入力（オーナー 2026-12-04）
-  if(STORE==="nha")PL.forEach(r=>{if(r[0]==="法定福利費")r[1]="welf";if(r[0]==="リース料"){r[1]="man";r.length=2;}});
+  const WEL_RATE=0.15, WEL_BASE=["社員","本部"];   // 法定福利費＝給与枠の社員＋本部×15%（両店・オーナー 2026-12-04）。那覇はリース料を手入力
+  PL.forEach(r=>{if(r[0]==="法定福利費")r[1]="welf";if(STORE==="nha"&&r[0]==="リース料"){r[1]="man";r.length=2;}});
   const PL_FIXED=new Set(["給与手当","賞与","賞与引当金繰入額","業務委託費（内部）","業務委託費（外部）",
     "法定福利費","福利厚生費","通信費","減価償却費","地代家賃","租税公課","諸会費","新聞図書費","リース料","保険料"]);
   const PL_COST_GROUPS={fixed:"固定費",variable:"変動費"};
@@ -223,7 +223,7 @@ window.FIN=(function(){
       else if(k==="mix"){auto[a]=ac(x)+(a==="雑費"?ac(unmapped(D)):0);o[a]=auto[a]+(mn(a)||0);
         if(FR[a])frNames(D,a).forEach(n=>{const v=mn(a+"/"+n)||0;o[a+"/"+n]=v;o[a]+=v;});}
       else if(k==="man"){o[a]=mn(a)||0;if(FR[a])frNames(D,a).forEach(n=>{const v=mn(a+"/"+n)||0;o[a+"/"+n]=v;o[a]+=v;});}
-      else if(k==="welf"){o[a]=Math.round((o[SAL]||0)*WEL_RATE);auto[a]=o[a];}
+      else if(k==="welf"){o[a]=Math.round(WEL_BASE.reduce((s,n)=>s+(o[SAL+"/"+n]||0),0)*WEL_RATE);auto[a]=o[a];}
     });
     {const pc=Math.round((D.PC&&D.PC[ym])||0);if(pc){auto["売上原価"]=(auto["売上原価"]||0)+pc;o["売上原価"]+=pc;}}
     o["粗利"]=o["売上高"]-o["売上原価"];
@@ -268,7 +268,7 @@ window.FIN=(function(){
       return {group,monthly,total:monthly.reduce((sum,n)=>sum+n,0)};
     });
     let h='<div class="fn-bar">'+pfSel("plFy",PL_FY)+'<button class="btn" id="plReload">🔄 最新に更新</button></div>'
-      +'<div class="fn-note"><b class="lg a">自動</b> 売上高＝サマリと同じ（返却月・予約＋予約外）／支払手数料＝OTA手数料（OTA 売上×18%）＋会計の支払手数料'+(STORE==="nha"?'／法定福利費＝給与手当×15%／保険料＝車両リストの金額×その月の稼働車　':'／リース料・保険料＝車両リストの金額×その月の稼働車　')
+      +'<div class="fn-note"><b class="lg a">自動</b> 売上高＝サマリと同じ（返却月・予約＋予約外）／支払手数料＝OTA手数料（OTA 売上×18%）＋会計の支払手数料／法定福利費＝給与の社員・本部×15%'+(STORE==="nha"?'／保険料＝車両リストの金額×その月の稼働車　':'／リース料・保険料＝車両リストの金額×その月の稼働車　')
       +'<b class="lg m">会計</b> 業務APPの会計（出納帳の出金・カード）を科目ごとに反映。手入力欄に入れた分は上乗せ　<b class="lg w">空欄</b> 手入力（自動にする定義が決まったら順次自動に）</div>';
     h+='<div class="fn-cost-totals" aria-label="期の費用区分別合計">'+groupRows.map(({group,total})=>
       '<div>'+plCostBadge(group)+' <strong>'+yen(total)+'</strong></div>').join('')+'</div>';

@@ -168,6 +168,16 @@ rep('p_ym:PL_FY+"-10",p_account:SAL+"/"+n,p_amount:null});', 'p_ym:PL_FY+"-10",p
 rep('PLD.manRows.push({id:data.id,ym:PL_FY+"-10",account:SAL+"/"+n,amount:null});', 'PLD.manRows.push({id:data.id,ym:PL_FY+"-10",account:a+"/"+n,amount:null});')
 rep('setStatus("給与枠「"+n+"」を追加しました");', 'setStatus((a===SAL?"給与枠":"家賃枠")+"「"+n+"」を追加しました");')
 
+# 法定福利費は社員・本部だけ×15%（オーナー 12/04「社員と本部に15%に修正 両店」）：札幌も自動に
+rep('  const WEL_RATE=0.15;   // 那覇：法定福利費＝給与手当（会計＋各枠）×15%。リース料は手入力（オーナー 2026-12-04）\n'
+    '  if(STORE==="nha")PL.forEach(r=>{if(r[0]==="法定福利費")r[1]="welf";if(r[0]==="リース料"){r[1]="man";r.length=2;}});',
+    '  const WEL_RATE=0.15, WEL_BASE=["社員","本部"];   // 法定福利費＝給与枠の社員＋本部×15%（両店・オーナー 2026-12-04）。那覇はリース料を手入力\n'
+    '  PL.forEach(r=>{if(r[0]==="法定福利費")r[1]="welf";if(STORE==="nha"&&r[0]==="リース料"){r[1]="man";r.length=2;}});')
+rep('      else if(k==="welf"){o[a]=Math.round((o[SAL]||0)*WEL_RATE);auto[a]=o[a];}',
+    '      else if(k==="welf"){o[a]=Math.round(WEL_BASE.reduce((s,n)=>s+(o[SAL+"/"+n]||0),0)*WEL_RATE);auto[a]=o[a];}')
+rep('\'+(STORE==="nha"?\'／法定福利費＝給与手当×15%／保険料＝車両リストの金額×その月の稼働車　\':\'／リース料・保険料＝車両リストの金額×その月の稼働車　\')',
+    '／法定福利費＝給与の社員・本部×15%\'+(STORE==="nha"?\'／保険料＝車両リストの金額×その月の稼働車　\':\'／リース料・保険料＝車両リストの金額×その月の稼働車　\')')
+
 left = [m.group(0) for m in re.finditer(r'bt_[a-z_0-9]+|BUDDICA|tourism', s)]
 open(dst, "w", encoding="utf-8").write(s)
 print("残り:", sorted(set(left)))
