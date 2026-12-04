@@ -199,6 +199,19 @@ rep("(a===SAL?'枠の名前（例：パート）':'枠の名前（例：事務�
 rep("(a===SAL?'給与枠':'家賃枠')", "(a===SAL?'給与枠':a===\"リース料\"?'リース枠':'家賃枠')")
 rep('setStatus((a===SAL?"給与枠":"家賃枠")', 'setStatus((a===SAL?"給与枠":a==="リース料"?"リース枠":"家賃枠")')
 
+
+# 売上高の追加枠（オーナー 12/04「OTA手数料などに関連しない 他の数字とも関連しない 売上高の追加」）：売上高にだけ足す（OTA手数料・広告運用・法定福利費は変わらない）
+rep('const FR={"給与手当":SAL_DEF,"地代家賃":[],"リース料":[]};', 'const FR={"給与手当":SAL_DEF,"地代家賃":[],"リース料":[],"売上高":[]};')
+rep('      if(k==="auto"){o[a]=a==="売上高"?((D.sales[ym]&&D.sales[ym].tot_r)||0):Math.round(D.fee[ym]||0)+ac(x);auto[a]=o[a];}',
+    '      if(k==="auto"){o[a]=a==="売上高"?((D.sales[ym]&&D.sales[ym].tot_r)||0):Math.round(D.fee[ym]||0)+ac(x);auto[a]=o[a];\n        if(FR[a])frNames(D,a).forEach(n=>{const v=mn(a+"/"+n)||0;o[a+"/"+n]=v;o[a]+=v;});}   // 売上高の追加枠（オーナー 2026-12-04「OTA手数料などに関連しない 他の数字とも関連しない 売上高の追加」）：売上高にだけ足す。OTA手数料は予約の売上から別に出すので変わらない')
+rep(":a===\"リース料\"?'枠の名前（例：社用車・送迎車）':", ":a===\"リース料\"?'枠の名前（例：社用車・送迎車）':a===\"売上高\"?'枠の名前（例：物販・その他売上）':")
+rep(":a===\"リース料\"?'リース枠':'家賃枠')", ":a===\"リース料\"?'リース枠':a===\"売上高\"?'売上枠':'家賃枠')")
+rep(':a==="リース料"?"リース枠":"家賃枠")', ':a==="リース料"?"リース枠":a==="売上高"?"売上枠":"家賃枠")')
+
+rep("Object.keys(PLD.MAN).forEach(id=>{if(id.indexOf(pre)!==0)return;const ac=id.slice(pre.length);if(PLD.MAN[nx+':'+ac]!=null)",
+    "Object.keys(PLD.MAN).forEach(id=>{if(id.indexOf(pre)!==0)return;const ac=id.slice(pre.length);if(ac.indexOf(\"売上高/\")===0)return;if(PLD.MAN[nx+':'+ac]!=null)")   # 翌月へコピーは支出だけ
+rep("売上高＝サマリと同じ（返却月・予約＋予約外）", "売上高＝サマリと同じ（返却月・予約＋予約外）＋売上枠（手入力）")
+
 left = [m.group(0) for m in re.finditer(r'bt_[a-z_0-9]+|BUDDICA|tourism', s)]
 open(dst, "w", encoding="utf-8").write(s)
 print("残り:", sorted(set(left)))
