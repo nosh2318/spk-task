@@ -1,4 +1,4 @@
--- メルマガ（hq.html 顧客管理 → メルマガ / newsletter.html）第1段  2026-12-06
+-- 案内メール（hq.html 顧客管理 → 案内メール / newsletter.html）第1段  2026-12-06
 -- 連絡先の区分・セグメント・配信停止リスト・配信の記録と計測。送信はしない（第2段で Resend）。
 -- 既存の表・関数は変えない。戻し方: newsletter_20261206_rollback.sql
 -- 関数はすべて「管理APPにログインした人だけ」（authenticated）が使える。anon は不可。
