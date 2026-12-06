@@ -121,7 +121,7 @@ body{font-family:-apple-system,BlinkMacSystemFont,'Segoe UI','Hiragino Kaku Goth
 //    - index.html(このローダー)は絶対キャッシュしない = 常にネットワークで最新版を取得
 //    - sw.js は SW_V(=?v値)を含むキャッシュキーで、版が上がれば旧キャッシュを自動掃除
 //    - sw.js?v=<版> を上げれば .update() で確実に新SWへ入替 → activateで旧キャッシュ全削除
-var CV='spk-v1248';
+var CV='spk-v1249';
 if('serviceWorker' in navigator){
   navigator.serviceWorker.register('./sw.js?v=1064').then(function(r){try{r.update();}catch(e){}}).catch(function(){});
 }
@@ -17072,6 +17072,64 @@ HANDYMANカスタマーサポート
 営業時間： 9:00〜19:00`;
 }
 /* ★ 回収遅延のご案内モーダル（COL用・OPシート/サマリ共通）。⏰時間調整と同仕様、到着予定時間＋道路/混雑で遅延案内・コピー/LINE送信 */
+/* ★2026-12-07 nosh「OPシートに御礼ボタン・運営側が1つ1つ送信」：口コミのお願い（札幌）。文面は 12/6 オーナー確定・一字一句このまま（EF review-request の buildReviewMsg と同じ）。
+   送り先＝LINE連携あり→LINE／なし→メール（line-push が判断）／どちらもなし＝対象外（12/7 nosh）。KEYDROP・直接予約は出さない。1予約1回。 */
+function msgReviewReq(name){
+  return String(name||"").trim()+"様\n\n"+
+    "このたびは HANDYMAN 札幌店をご利用いただき、誠にありがとうございました！\n"+
+    "道中、お困りのことはございませんでしたでしょうか？\n"+
+    "数あるレンタカーの中から、旅の移動のお供に当店をお選びいただきましたこと、心より感謝申し上げます。\n\n"+
+    "私どもは、お客様の声をもとに、より良いサービスを目指して日々改善を重ねております。\n"+
+    "もしお時間のあるときにお気持ちが向きましたら、Googleマップにご感想をお寄せいただけますと幸いです。\n"+
+    "https://search.google.com/local/writereview?placeid=ChIJDVzEj5AvC18R2cgWoHqh8M8\n\n"+
+    "ひと言だけでも、私どもにとって大きな励みになります。\n"+
+    "お気づきの点がございましたら、ぜひお聞かせください。\n\n"+
+    "またお会いできる日を、スタッフ一同心よりお待ちしております。\n"+
+    "引き続き、どうぞよろしくお願い申し上げます。";
+}
+function reviewReqTarget(t,reservations){
+  const rid=(t&&(t.reservationId||t.reservation_id))||"";if(!rid)return null;
+  const r=(reservations||[]).find(x=>x&&x.id===rid)||{};
+  const ota=String(r.ota||t.ota||"");if(ota==="KEYDROP"||ota==="direct")return null;
+  const linked=!!(window._lineLinkMap||{})[rid];
+  const mail=String(r.mail||t.mail||"").trim();const hasMail=mail.indexOf("@")>0;
+  return {rid,name:String(r.name||t.name||"").trim(),ch:linked?"line":(hasMail?"mail":"")};
+}
+function ReviewReqModal({task,target,onClose}){
+  const tg=target||{};const msg=msgReviewReq(tg.name);const[busy,setBusy]=useState(false);
+  const chLabel=tg.ch==="line"?"LINE":"メール";
+  const send=async()=>{
+    if(busy)return;
+    if(actionDoneOf(tg.rid,"review_req")){alert("この予約には送信済みです");onClose();return;}
+    /* 送信済みの表示は今日の分だけ読むため、前の日に送った分もここで確かめる（1予約1回） */
+    try{const{data:_p,error:_pe}=await sb.from("spk_line_sends").select("sent_at").eq("resv_no",tg.rid).eq("action","review_req").in("status",["sent","mailed","rax"]).limit(1);
+      if(_pe){alert("⚠️ 送信済みかどうか確認できませんでした（送信していません）");return;}
+      if(_p&&_p[0]){alert("この予約には送信済みです（"+String(new Date(_p[0].sent_at).toLocaleString("ja-JP",{timeZone:"Asia/Tokyo"}))+"）");onClose();return;}
+    }catch(_){alert("⚠️ 送信済みかどうか確認できませんでした（送信していません）");return;}
+    if(!window.confirm(tg.name+"様 に「御礼（口コミのお願い）」を"+chLabel+"で送信します。よろしいですか？"))return;
+    setBusy(true);
+    try{
+      const{data:_s}=await sb.auth.getSession();const _tk=_s&&_s.session&&_s.session.access_token;
+      const _r=await fetch("https://ckrxttbnawkclshczsia.supabase.co/functions/v1/line-send",{method:"POST",headers:{"Content-Type":"application/json","Authorization":"Bearer "+_tk},body:JSON.stringify({store:"spk",resv_no:tg.rid,action:"review_req",message:msg})});
+      const _j=await _r.json().catch(()=>({}));
+      if(_j.ok){markLineSent(tg.rid,"review_req");alert(_j.reason==="duplicate_skipped"?"この予約には送信済みです":("✅ 御礼を"+(_j.channel==="mail"?"メール":"LINE")+"で送信しました"));onClose();return;}
+      const why=_j.reason==="review_out_of_window"?"返却日の当日〜7日後までの予約だけ送れます":(_j.reason==="no_userid"?"LINE・メールとも送れませんでした（対象外）":(_j.reason||_j.error||"送信できませんでした"));
+      alert("⚠️ 送信していません："+why);
+    }catch(_e){alert("⚠️ 送信エラー（送信していません）");}
+    setBusy(false);
+  };
+  return <div onClick={onClose} style={{position:"fixed",top:0,left:0,right:0,bottom:0,background:"rgba(0,0,0,.5)",zIndex:9999,display:"flex",alignItems:"center",justifyContent:"center",padding:16}}>
+    <div onClick={e=>e.stopPropagation()} style={{background:"#fff",borderRadius:16,padding:20,width:"100%",maxWidth:400,maxHeight:"92vh",overflowY:"auto",boxShadow:"0 20px 60px rgba(0,0,0,.25)"}}>
+      <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",marginBottom:10}}>
+        <div style={{fontSize:15,fontWeight:800,color:"#1e293b"}}>🙏 御礼（口コミのお願い）</div>
+        <button onClick={onClose} style={{fontSize:22,background:"none",border:"none",cursor:"pointer",color:"#94a3b8"}}>×</button>
+      </div>
+      <div style={{fontSize:12,color:"#475569",marginBottom:8}}>送り先：<b>{chLabel}</b></div>
+      <div style={{whiteSpace:"pre-wrap",fontSize:12,lineHeight:1.6,background:"#f8fafc",border:"1px solid #e2e8f0",borderRadius:10,padding:12,color:"#1e293b",wordBreak:"break-all"}}>{msg}</div>
+      <button disabled={busy} onClick={send} style={{display:"block",width:"100%",marginTop:12,padding:"12px",borderRadius:10,border:"none",background:busy?"#94a3b8":"#16a34a",color:"#fff",fontSize:15,fontWeight:800,cursor:busy?"default":"pointer"}}>{busy?"送信中…":chLabel+"で送信"}</button>
+    </div>
+  </div>;
+}
 function ColDelayModal({task,onClose}){
   const t=task||{};const rid=t.reservationId||t.reservation_id||"";const cn=((t.name)||"")+"様";
   const kind=(t._delayKind==="del")?"del":"col";
@@ -17944,6 +18002,7 @@ function OPScreen({reservations,today,shifts,fleet,onFleetChange,onClose,onGoFle
   const[parkLang,setParkLang]=useState("ja"); // ★事前駐車メッセージ言語
   const[parkParams,setParkParams]=useState({name:"",myUrl:"",plate:""}); // ★言語切替時の再生成用パラメータ
   const[delayTask,setDelayTask]=useState(null); // ★回収遅延案内モーダル対象タスク(COL)
+  const[reviewTask,setReviewTask]=useState(null); // ★2026-12-07 御礼（口コミのお願い）モーダル対象タスク(COL)
   const updatePlaces=async()=>{
     alert("受付フォームは閉じました。場所はマイページの登録が予約に直接入ります。");return;
     const resIds=[...new Set(tasks.filter(t=>t.reservationId).map(t=>t.reservationId))];
@@ -19086,6 +19145,7 @@ function OPScreen({reservations,today,shifts,fleet,onFleetChange,onClose,onGoFle
       {/* ★ 事前駐車(無人貸出)依頼モーダル：①挨拶文/②停車場所フレームを切替・編集可・コピー/LINE送信 */}
       {parkTask&&<ParkReqModal task={parkTask} onClose={()=>setParkTask(null)}/>}
       {delayTask&&<ColDelayModal task={delayTask} onClose={()=>setDelayTask(null)}/>}
+      {reviewTask&&<ReviewReqModal task={reviewTask.t} target={reviewTask.tg} onClose={()=>setReviewTask(null)}/>}
       {requestTask&&<RequestModal task={requestTask} staff={staff} onClose={()=>{setRequestTask(null);loadTasks(selDate);}}/>}
       {moreTask&&(()=>{const _liveT=tasks.find(x=>x._id===moreTask._id);const t=_liveT?{...moreTask,_changed:_liveT._changed}:moreTask;/* ★2026-11-01 開いた時点の写しだと「送迎」を選んでも人・車両の欄が出ないので、_changed は今の値を読む */const rid=t.reservationId;const isDEL=t.type==="DEL";const isCOL=t.type==="COL";const _mk=!!(t._changed&&t._changed._mark);
         const Btn=({ico,label,sub,onClick,active})=><button onClick={()=>{setMoreTask(null);onClick();}} style={{display:"flex",alignItems:"center",gap:11,width:"100%",padding:"14px 14px",background:active?"#fef3c7":"#f8fafc",border:"1px solid "+(active?"#f59e0b":"#e2e8f0"),borderRadius:12,cursor:"pointer",textAlign:"left"}}><span style={{fontSize:22,flexShrink:0}}>{ico}</span><span style={{flex:1,minWidth:0}}><span style={{fontSize:14,fontWeight:800,color:"#1e293b"}}>{label}</span><br/><span style={{fontSize:10,color:"#94a3b8",fontWeight:500}}>{sub}</span></span>{active?<span style={{fontSize:12,color:"#16a34a",fontWeight:900,flexShrink:0}}>✓済</span>:null}</button>;
@@ -19133,6 +19193,9 @@ function OPScreen({reservations,today,shifts,fleet,onFleetChange,onClose,onGoFle
               {isDEL&&rid&&<Btn ico="🅿️" label="事前駐車（無人貸出）依頼" sub="事前に停めてもらう案内" active={!!(actionDoneOf(rid,"advance_park")||actionDoneOf(rid,"advance_park_place"))} onClick={()=>{const _tk=(window._mypageTokenMap||{})[rid];const myUrl=_tk?("https://nosh2318.github.io/spk-task/my.html?t="+_tk):"（マイページURL未取得）";const plate=t.plateNo||"";setParkParams({name:t.name||"",myUrl,plate});setParkLang("ja");setParkGreet(msgParkGreet(t.name,myUrl,"ja"));setParkPlace(msgParkPlace(t.name,plate,"ja"));setParkMode("greet");setParkTask(t);}}/>}
               {isDEL&&rid&&<Btn ico="⏳" label="お届け遅延のご案内" sub="到着予定時間をお客様へ" active={!!actionDoneOf(rid,"del_delay")} onClick={()=>setDelayTask({...t,_delayKind:"del"})}/>}
               {isCOL&&rid&&<Btn ico="⏳" label="回収遅延のご案内" sub="到着予定時間をお客様へ" active={!!actionDoneOf(rid,"col_delay")} onClick={()=>setDelayTask(t)}/>}
+              {isCOL&&rid&&(()=>{const tg=reviewReqTarget(t,reservations);if(!tg)return null;const _rd=actionDoneOf(rid,"review_req");
+                if(!tg.ch)return <div style={{display:"flex",alignItems:"center",gap:11,width:"100%",padding:"14px 14px",background:"#f1f5f9",border:"1px solid #e2e8f0",borderRadius:12,opacity:.6}}><span style={{fontSize:22,flexShrink:0}}>🙏</span><span style={{flex:1,minWidth:0}}><span style={{fontSize:14,fontWeight:800,color:"#64748b"}}>御礼（口コミのお願い）</span><br/><span style={{fontSize:10,color:"#94a3b8",fontWeight:500}}>対象外（LINE・メールの登録なし）</span></span></div>;
+                return <Btn ico="🙏" label="御礼（口コミのお願い）" sub={_rd?("送信済み "+actionDoneLabel(_rd.at).replace("✓","")):(tg.ch==="line"?"LINEで送る":"メールで送る")} active={!!_rd} onClick={()=>{if(_rd){alert("この予約には送信済みです");return;}setReviewTask({t,tg});}}/>;})()}
               {t.type==="引取"&&t._id&&<Btn ico="🗑" label="この引取を削除" sub="共立自動車からの引取が不要な時（削除後は自動で復活しません）" onClick={async()=>{if(!window.confirm("この引取タスクを削除しますか？\n（今後この予約の引取は自動生成されません）"))return;const rid=t.reservationId||(t._id.indexOf("p-")===0?t._id.slice(2):"");selfUpdateRef.current[selDate]=Date.now();setTasks(ts=>ts.filter(x=>x._id!==t._id));try{if(sb){if(rid){await sb.from("spk_no_pickup").upsert({reservation_id:rid},{onConflict:"reservation_id"});}await sb.from("tasks").update({deleted:true}).eq("_id",t._id);}}catch(_e){console.error("[deletePickup]",_e);}}}/>}
             </div>
           </div>
@@ -24161,7 +24224,7 @@ function App(){
       const mins=(+hm[1])*60+(+hm[2]),now=jd.getUTCHours()*60+jd.getUTCMinutes();
       if((!d||d===today)&&mins-now>120){const ok=mins-120;alert("⏰ "+hm[1].padStart(2,"0")+":"+hm[2]+" のタスクです。\nこのボタンは "+String(Math.floor(ok/60)).padStart(2,"0")+":"+String(ok%60).padStart(2,"0")+" ごろから押せます。\n（早く押すと、お客様に「向かっています」などが早く届いてしまいます）");return true;}
       return false;}catch(e){return false;}};
-    const ACTS=["depart_mypage","collect_mypage","arrival","col_arrival","dropoff","time_adjust","advance_park","advance_park_place","col_delay","del_delay"];
+    const ACTS=["depart_mypage","collect_mypage","arrival","col_arrival","dropoff","time_adjust","advance_park","advance_park_place","col_delay","del_delay","review_req"];
     const today=(()=>{const d=new Date();return d.getFullYear()+"-"+String(d.getMonth()+1).padStart(2,"0")+"-"+String(d.getDate()).padStart(2,"0");})();
     const fetchDone=async()=>{
       try{
@@ -26757,7 +26820,7 @@ function VehicleRankingTab({vehicles,data,fleet,store}){
     </details>
   </div>;
 }
-const APP_VERSION="v4.7.764";
+const APP_VERSION="v4.7.765";
 // ★ 2026-05-11: APP起動時にDBへ現在バージョンを記録（GAS監視→Slack通知用）
 setTimeout(async function(){
   try{
