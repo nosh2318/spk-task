@@ -8,7 +8,7 @@ function __newKey(env: string, name: string): string { try { return (JSON.parse(
 const SB_URL = Deno.env.get("SUPABASE_URL")!;
 const SB_KEY = (__newKey("SUPABASE_SECRET_KEYS", "edge") || Deno.env.get("SUPABASE_SERVICE_ROLE_KEY"))!;
 const GIF = Uint8Array.from(atob("R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7"), (c) => c.charCodeAt(0));
-const OK_HOST = /(^|\.)(nosh2318\.github\.io|buddica-touring\.github\.io|hdm-rentacar\.jp|rent-handyman\.com|rent-handyman\.jp|keydrop\.jp|lin\.ee|line\.me|square\.link|squareup\.com|checkout\.square\.site)$/i;
+const OK_HOST = /(^|\.)(nosh2318\.github\.io|buddica-touring\.github\.io|hdm-rentacar\.jp|rent-handyman\.com|rent-handyman\.jp|keydrop\.jp|lin\.ee|line\.me|square\.link|squareup\.com|checkout\.square\.site|search\.google\.com)$/i; // 2026-12-06 札幌の口コミのお願い（Google の口コミ入力画面）を追加
 const FALLBACK = "https://hdm-rentacar.jp/official-mypage-find.html";
 
 function decode(mid: string): { store: string; kind: string; resv: string } | null {

@@ -22,8 +22,11 @@ function json(o: unknown, s = 200) { return new Response(JSON.stringify(o), { st
 
 // 同じ予約・同じ通知を、この分数の間は2回送らない（スタッフのボタン系＝出発/到着/回収、場所更新の案内）
 const DEDUP_MIN: Record<string, number> = {
+  pu_depart: 15, bd_at_airport: 15,
   depart_mypage: 60, mypage_depart: 60, arrival: 60, collect_mypage: 60, mypage_collect: 60, col_arrival: 60,
   mypage_reconcile: 24 * 60,
+  dropoff: 15, // 2026-11-09 乗り捨ても15分に1通
+  pu_at_stop: 15, // 2026-11-09 nosh 案A：乗り場着は押し直しても15分は1通だけ（LINE・メール・楽天とも）
 };
 
 Deno.serve(async (req) => {
@@ -62,12 +65,15 @@ Deno.serve(async (req) => {
     const dstr = (off: number) => new Date(nowMs + off * 86400000).toISOString().slice(0, 10);
     const todayJST = dstr(0);
     // 返却時アクション(回収追跡/乗り捨て/御礼)は返却日で、貸出時アクション(傷チェック/お届け追跡/到着)は貸出日で判定
-    const returnAct = action === "track_col" || action === "dropoff" || action === "thanks" || action === "col_arrival" || action === "collect_mypage" || action === "col_delay" || action === "returnday_reminder";
+    const returnAct = action === "bd_at_airport" || action === "bd_left" || action === "track_col" || action === "dropoff" || action === "thanks" || action === "col_arrival" || action === "collect_mypage" || action === "col_delay" || action === "returnday_reminder" || action === "review_req";
     const refDate = returnAct ? resv[0][colCol] : resv[0][delCol];
     const rd = refDate ? String(refDate).slice(0, 10) : "";
     if (action === "thanks") {
       // 御礼は返却が直近(過去7日〜明日)ならOK＝返却翌日の自動送信を通す
       if (!rd || rd < dstr(-7) || rd > dstr(1)) { await logSend({ resv_no, action, status: "skipped", error: "thanks_out_of_window:" + rd }); return json({ ok: false, reason: "thanks_out_of_window" }); }
+    } else if (action === "review_req") {
+      // 2026-12-06 札幌の口コミのお願い（回収完了30分後・review-request EF）。返却日が過去7日〜今日だけ（利用中＝返却日が先の予約には送らない）
+      if (!rd || rd < dstr(-7) || rd > todayJST) { await logSend({ resv_no, action, status: "skipped", error: "review_out_of_window:" + rd }); return json({ ok: false, reason: "review_out_of_window" }); }
     } else {
       if (!rd || rd < todayJST) { await logSend({ resv_no, action, status: "skipped", error: "past_or_no_date:" + rd }); return json({ ok: false, reason: "past_or_no_date" }); }
     }
@@ -78,6 +84,12 @@ Deno.serve(async (req) => {
       const since = new Date(Date.now() - dm * 60000).toISOString();
       const recent = await sbGet(`${SENDS}?resv_no=eq.${encodeURIComponent(resv_no)}&action=eq.${encodeURIComponent(action)}&status=in.(sent,mailed,rax)&sent_at=gte.${encodeURIComponent(since)}&select=id&limit=1`);
       if (recent[0]) { await logSend({ resv_no, action, status: "skipped", error: "duplicate_within_" + dm + "min" }); return json({ ok: true, reason: "duplicate_skipped" }); }
+    }
+    else {
+      // 2026-11-09 決まった間隔のない通知：同じ文面を15分以内に送っていたら送らない（LINEは挨拶が前に付くので「含む」で比べる）
+      const since = new Date(Date.now() - 15 * 60000).toISOString();
+      const recent = await sbGet(`${SENDS}?resv_no=eq.${encodeURIComponent(resv_no)}&action=eq.${encodeURIComponent(action)}&status=in.(sent,mailed,rax)&sent_at=gte.${encodeURIComponent(since)}&select=message&order=sent_at.desc&limit=5`);
+      if (recent.some((x: any) => String(x.message || "").includes(message))) { await logSend({ resv_no, action, status: "skipped", error: "same_message_within_15min" }); return json({ ok: true, reason: "duplicate_skipped" }); }
     }
   }
 
