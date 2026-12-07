@@ -154,9 +154,10 @@ async function dayTasks(store: string, date: string) {
   if (store === "spk") {
     const ts = await get("tasks", `date=eq.${date}&deleted=not.is.true&select=_id,type,time,assignee,reservation_id,assigned_vehicle,place,col_place`);
     const ids = [...new Set(ts.map((t: any) => t.reservation_id).filter(Boolean))];
-    const rs = ids.length ? await get("reservations", `id=in.${inList(ids as string[])}&select=id,lend_time,return_time,lend_date,return_date`) : [];
+    const rs = ids.length ? await get("reservations", `id=in.${inList(ids as string[])}&select=id,lend_time,return_time,del_time,col_time,lend_date,return_date`) : [];
     const rm = new Map(rs.map((r: any) => [r.id, r]));
-    return ts.filter((t: any) => /^[dcs]-/.test(t._id)).map((t: any) => { const r: any = rm.get(t.reservation_id) || {}; const back = t._id.startsWith("c-"); return { id: t._id, rid: t.reservation_id, who: String(t.assignee || "").trim(), t: hm(t.time) || hm(back ? r.return_time : r.lend_time), back, car: t.assigned_vehicle || "", kind: String(t.type || ""), place: String((back ? t.col_place || t.place : t.place) || "").trim() }; });
+    return ts.filter((t: any) => /^[dcs]-/.test(t._id)).map((t: any) => { const r: any = rm.get(t.reservation_id) || {}; const back = t._id.startsWith("c-"); return { id: t._id, rid: t.reservation_id, who: String(t.assignee || "").trim(), t: hm(t.time) || (back ? (hm(r.col_time) || hm(r.return_time)) : (hm(r.del_time) || hm(r.lend_time))), back, // ★2026-11-16 人が変えた回収/お届け時刻（col_time/del_time）を元の予約時刻より優先＝アプリの表示と同じ（R0****7W 12:00 を 10:00 と誤読した件）
+    car: t.assigned_vehicle || "", kind: String(t.type || ""), place: String((back ? t.col_place || t.place : t.place) || "").trim() }; });
   }
   const ts = await get("nha_tasks", `date=eq.${date}&deleted=not.is.true&select=_id,${encodeURIComponent("内容")},${encodeURIComponent("時間")},${encodeURIComponent("担当")},${encodeURIComponent("予約番号")},assigned_vehicle,${encodeURIComponent("送迎場所")},${encodeURIComponent("人数")},${encodeURIComponent("変更")}`);
   const ids = [...new Set(ts.map((t: any) => t["予約番号"]).filter(Boolean))];
@@ -168,7 +169,7 @@ async function dayTasks(store: string, date: string) {
 // その日の出勤（時刻があって、公休・希望休・休み・有休でない人）。札幌は shifts、那覇は nha_shifts
 async function shiftsOf(store: string, date: string): Promise<{ name: string; s: string; e: string }[]> {
   try {
-    const rows = await get(store === "nha" ? "nha_shifts" : "shifts", `date=eq.${date}&status=neq.${encodeURIComponent("計画")}&select=staff_name,symbol,start_time,end_time`);
+    const rows = await get(store === "nha" ? "nha_shifts" : "shifts", `date=eq.${date}&select=staff_name,symbol,start_time,end_time`);
     return rows.filter((r: any) => hm(r.start_time) && hm(r.end_time) && !/公|希|休|有/.test(String(r.symbol || ""))).map((r: any) => ({ name: String(r.staff_name).trim(), s: hm(r.start_time), e: hm(r.end_time) }));
   } catch (_) { return []; }
 }
@@ -660,7 +661,7 @@ async function prepSuggest(store: string, rid: string, need0: string[]) {
   const nm = String(R.name || "").trim() || "お客様";
   return { verdict: "ok", ask: `${nm}様に、${via}で「${need.join("・")}」のお願いを送っていいですか？`, why, via, text };
 }
-async function sendGuest(store: string, rid: string, action: string, text: string): Promise<string> {
+async function sendGuest(store: string, rid: string, action: string, text: string, subj?: string): Promise<string> {
   if (store === "spk" || store === "nha") {
     const x = await fetch(`${SB}/functions/v1/line-push`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ secret: FUNC_SECRET, store, resv_no: rid, action, message: text }) });
     const j: any = await x.json().catch(() => null);
@@ -669,7 +670,7 @@ async function sendGuest(store: string, rid: string, action: string, text: strin
   }
   const b = (await getB("bt_reservations", `id=eq.${encodeURIComponent(rid)}&select=id,mail,ota&limit=1`))[0];
   if (!b) throw new Error("予約が見つからない");
-  const subject = "【HANDYMAN】ご出発前のご準備のお願い", to = String(b.mail || "").trim().toLowerCase();
+  const subject = subj || "【HANDYMAN】ご出発前のご準備のお願い", to = String(b.mail || "").trim().toLowerCase();
   const body = text + "\n\n――――――――\nHANDYMAN 高松空港店\n※このメールは送信専用です。ご質問はマイページの「聞く」からどうぞ。";
   if (MAIL_OK(to)) {
     if (!RESEND_KEY) throw new Error("メールの鍵が無い");
@@ -707,6 +708,91 @@ async function prepDecide(p: any) {
   if (yes) ch = await sendGuest(store, rid, "mypage_prep", s.text);
   const now = new Date().toISOString();
   await ins("omni_decisions", { kind: "prep", store, ref_id: prepKey(store, rid), reservation_id: rid, proposal: s.ask ? s.ask + "\n" + (s.text || "") : (s.why || []).join("／"), final: yes ? s.text : null, outcome: yes ? "same" : "rejected", conf: s.verdict === "ok" ? "go" : "human", conf_reason: (s.why || []).join("／").slice(0, 300), via: "admin", decided_by: "admin:" + name, proposed_at: now, decided_at: now });
+  return { ok: true, sent: ch };
+}
+
+// ════ お金（未払い）カードへのオムニの案（2026-12-07 nosh）════
+//   出発前＝事前決済の期限が近い案内／利用開始後（終了含む）＝決済が確認できていないのでお送りしたリンクの確認＋こちらから連絡することがある旨。
+//   はい＝その場で作り直した文を送る（那覇・札幌＝LINE→メール／高松＝メール・HANDYMAN 名義のみ）。決済・金額・DB の支払い状態は触らない
+// POST {admin_pin, action:"pay_ask", items:[{store,src,id}]} → {ok, map:{"store|src|id":{verdict, ask, why[], via, text}}}
+// POST {admin_pin, action:"pay_decide", store, src, id, outcome:"same"|"rejected", actor_name} → はい＝お客様へ送る
+const payKey = (store: string, src: string, id: string) => `pay:${store}:${src}:${id}`;
+async function payRow(store: string, src: string, id: string): Promise<any> {
+  const e = encodeURIComponent(id);
+  if (src === "extra") {
+    const r = store === "tkm"
+      ? (await getB("bt_extra_payments", `id=eq.${e}&select=id,reservation_id,kind,detail,amount,status,square_url&limit=1`))[0]
+      : (await get("mypage_extra_payments", `id=eq.${e}&store=eq.${store}&select=id,reservation_id,kind,detail,amount,status,square_url&limit=1`))[0];
+    const KJ: Record<string, string> = { unpaid_delivery: "お届け", option: "シート", insurance: "補償", method: "受け取り方" };
+    return r ? { rid: String(r.reservation_id), detail: (KJ[String(r.kind)] || "追加分") + "の追加料金", amount: +r.amount || 0, ok: r.status === "unpaid" || r.status === "link_failed", url: r.square_url || "" } : null;
+  }
+  if (src === "jalan") {
+    if (store === "tkm") {
+      const r = (await getB("bt_reservations", `id=eq.${e}&select=id,price,amount,paid,pay_url&limit=1`))[0];
+      return r ? { rid: String(r.id), detail: "事前決済", amount: +(r.price || r.amount) || 0, ok: r.paid === false, url: r.pay_url || "" } : null;
+    }
+    const r = (await get(store === "nha" ? "nha_jalan_payments" : "jalan_payments", `id=eq.${e}&select=id,reservation_id,amount,status,square_payment_url&limit=1`))[0];
+    return r ? { rid: String(r.reservation_id), detail: "事前決済", amount: +r.amount || 0, ok: r.status === "email_sent" || r.status === "link_created", url: r.square_payment_url || "" } : null;
+  }
+  return null;
+}
+async function payResv(store: string, rid: string): Promise<any> {
+  const e = encodeURIComponent(rid);
+  if (store === "tkm") return (await getB("bt_reservations", `id=eq.${e}&select=id,name,status,tel,mail,ota,brand,start_date,end_date&limit=1`))[0] || null;
+  const r = (await get(store === "nha" ? "nha_reservations" : "reservations", `id=eq.${e}&select=id,name,status,tel,mail,ota,${store === "nha" ? "start_date,end_date" : "lend_date,return_date"}&limit=1`))[0];
+  return r ? { ...r, start_date: r.start_date || r.lend_date, end_date: r.end_date || r.return_date } : null;
+}
+async function paySuggest(store: string, src: string, id: string) {
+  const row = await payRow(store, src, id);
+  if (!row) return { verdict: "human", ask: "", why: ["支払いの記録が見つからない"] };
+  if (!row.ok) return { verdict: "human", ask: "", why: ["もう支払い済み（または取り消し済み）"] };
+  const R = await payResv(store, row.rid);
+  if (!R) return { verdict: "human", ask: "", why: ["予約が見つからない"] };
+  if (/cancel|キャンセル/i.test(String(R.status || ""))) return { verdict: "human", ask: "", why: ["キャンセル済みの予約"] };
+  if (store === "tkm" && R.brand !== "HDM") return { verdict: "human", ask: "", why: ["BUDDICA の予約（HANDYMAN 名では送らない）"] };
+  if (!row.url) return { verdict: "human", ask: "", why: ["お支払いリンクが無い → リンクを作り直してから"] };
+  const today = new Date(Date.now() + 9 * 3600e3).toISOString().slice(0, 10);
+  const pre = String(R.start_date || "").slice(0, 10) > today;
+  const why: string[] = [`¥${row.amount.toLocaleString()}（${row.detail || "お支払い"}）`, pre ? `出発前（${jmd(R.start_date)}）→ 事前決済のお願い` : "利用開始後 → 決済が確認できていない旨の確認"];
+  const since = new Date(Date.now() - 24 * 3600e3).toISOString();
+  const prev = await get("omni_decisions", `kind=eq.pay&store=eq.${store}&ref_id=eq.${encodeURIComponent(payKey(store, src, id))}&outcome=eq.same&decided_at=gte.${since}&select=decided_at&limit=1`).catch(() => []);
+  if (prev.length) return { verdict: "human", ask: "", why: why.concat(["24時間以内にお願いを送ったばかり → 電話か受け渡しで確認"]) };
+  const mail = String(R.mail || "").trim().toLowerCase(), rak = /楽天/.test(String(R.ota || ""));
+  let via = "";
+  if (store !== "tkm") via = "LINE（つないでいなければメール）";
+  else if (MAIL_OK(mail)) via = "メール";
+  else if (rak) via = "楽天の画面からのメール";
+  if (!via) return { verdict: "human", ask: "", why: why.concat([R.tel ? "メールもLINEも無い → 電話でご案内" : "連絡先が無い"]) };
+  const nm = String(R.name || "").trim() ? `${String(R.name).trim()}様` : "お客様";
+  const what = row.detail ? `${row.detail}（¥${row.amount.toLocaleString()}）` : `¥${row.amount.toLocaleString()}`;
+  const text = pre
+    ? `【${BRAND[store]}】${nm}\nご出発（${jmd(R.start_date)}）の事前決済のご期限が近くなっております。事前にお支払いいただきますと、当日スムーズにお車をお貸し出しできます。お手数ですが、下記のリンクよりお手続きをお願いいたします。\n${row.url}`
+    : `【${BRAND[store]}】${nm}\nご利用ありがとうございます。${what}のお支払いが、まだ確認できておりません。先にお送りしたお支払いリンク（${row.url}）のご確認をお願いいたします。\nなお、こちらからお電話・チャット等でご連絡、ご確認をさせていただく場合がございます。`;
+  const nm2 = String(R.name || "").trim() || "お客様";
+  return { verdict: "ok", ask: `${nm2}様に、${via}で${pre ? "事前決済のお願い" : "お支払い確認のお願い"}を送っていいですか？`, why, via, text, rid: row.rid };
+}
+async function payAsk(items: any[]) {
+  const out: Record<string, any> = {};
+  for (const it of items.slice(0, 40)) {
+    const store = ["spk", "nha", "tkm"].includes(it.store) ? it.store : "", src = ["extra", "jalan"].includes(it.src) ? it.src : "", id = String(it.id || "");
+    if (!store || !src || !id) continue;
+    let s: any; try { s = await paySuggest(store, src, id); } catch (e) { s = { verdict: "human", ask: "", why: ["オムニが判断できなかった：" + String((e as Error).message || e).slice(0, 80)] }; }
+    out[store + "|" + src + "|" + id] = s;
+  }
+  return out;
+}
+async function payDecide(p: any) {
+  const store = ["spk", "nha", "tkm"].includes(p.store) ? p.store : "", src = ["extra", "jalan"].includes(p.src) ? p.src : "", id = String(p.id || "");
+  const name = String(p.actor_name || "").replace(/[\s:]+/g, " ").trim().slice(0, 30);
+  if (!store || !src || !id) return { ok: false, error: "支払いが分かりません" };
+  if (!name) return { ok: false, error: "承認する人の名前を入れてください" };
+  const s: any = await paySuggest(store, src, id);
+  const yes = p.outcome === "same";
+  if (yes && (s.verdict !== "ok" || !s.text)) return { ok: false, error: "いまは送れません：" + (s.why || []).slice(-1).join("") };
+  let ch = "";
+  if (yes) ch = await sendGuest(store, s.rid, "mypage_pay", s.text, "【HANDYMAN】お支払いのご案内");
+  const now = new Date().toISOString();
+  await ins("omni_decisions", { kind: "pay", store, ref_id: payKey(store, src, id), reservation_id: s.rid || null, proposal: s.ask ? s.ask + "\n" + (s.text || "") : (s.why || []).join("／"), final: yes ? s.text : null, outcome: yes ? "same" : "rejected", conf: s.verdict === "ok" ? "go" : "human", conf_reason: (s.why || []).join("／").slice(0, 300), via: "admin", decided_by: "admin:" + name, proposed_at: now, decided_at: now });
   return { ok: true, sent: ch };
 }
 
@@ -1017,6 +1103,8 @@ Deno.serve(async (req) => {
     }
     if (p.action === "prep_ask") return J({ ok: true, map: await prepAsk(Array.isArray(p.items) ? p.items : []) });
     if (p.action === "prep_decide") return J(await prepDecide(p));
+    if (p.action === "pay_ask") return J({ ok: true, map: await payAsk(Array.isArray(p.items) ? p.items : []) });
+    if (p.action === "pay_decide") return J(await payDecide(p));
     // ★2026-11-15 nosh「回答が明確になっていないものをスタッフに提案→解決に誘導」：お客様の答えが未確定の予約（今は那覇の営業所返却後の送迎）
     if (p.action === "undecided") {
       const v = await rpcMain("hdm_undecided", { p_store: "all" });

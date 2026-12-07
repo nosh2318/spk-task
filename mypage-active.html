@@ -733,7 +733,32 @@ let UNP=[];
    3店の未払い（お届け・シート・補償・受け取り方の追加分／じゃらん事前決済の期限切れ・期限まで24時間）を赤い帯1本に。押すと一覧 */
 async function loadUnp(){const pin=getPin();if(!pin){UNP=[];renderUnp();return;}
   const g=async(base,anon,fn)=>{try{const j=await ef(base,anon,fn,{admin_pin:pin,action:"unpaid"});return j.rows||[];}catch(e){return [];}};
-  const [a,b]=await Promise.all([g(MAIN,MAIN_ANON,"handyman-mypage-nha"),g(BT,BT_ANON,"handyman-mypage-tkm")]);UNP=a.concat(b);renderUnp();}
+  const [a,b]=await Promise.all([g(MAIN,MAIN_ANON,"handyman-mypage-nha"),g(BT,BT_ANON,"handyman-mypage-tkm")]);UNP=a.concat(b);renderUnp();loadPay();}
+function renderUnp(){renderAct();}
+/* ★2026-12-07 nosh「お金カードにもメッセージ送信」：未払いカードに、オムニが「〇〇様に〜を送っていいですか？」（出発前＝事前決済のお願い／利用開始後＝お支払い確認）。
+   社員が「はい」→ その場でお客様へ送る（omni-desk pay_ask / pay_decide）。支払い状態・金額は触らない。押した人の名前と結果は omni_decisions（kind=pay） */
+let OMPAY={};const OMPY={};
+const payKeyOf=x=>x.store+"|"+x.src+"|"+x.id;
+async function loadPay(){const pin=getPin();if(!pin)return;
+  const items=UNP.filter(x=>x.status!=="paid"&&x.id&&(x.src==="extra"||x.src==="jalan")).map(x=>({store:x.store,src:x.src,id:String(x.id)}));
+  if(!items.length){OMPAY={};return;}
+  try{const j=await ef(MAIN,MAIN_ANON,"omni-desk",{admin_pin:pin,action:"pay_ask",items});OMPAY=j.map||{};}catch(e){OMPAY={};}renderAct();}
+function omPayHtml(x){const k=payKeyOf(x),o=OMPAY[k],ps=OMPY[k]||"";if(!o)return"";
+  if(ps==="done")return `<div class="om-ok" style="background:#eefbf3;border-color:#b7e4c7;margin-top:8px">🤖 オムニの案で<b>お客様に送りました</b>。</div>`;
+  if(ps==="no")return `<div class="om-ok" style="margin-top:8px">🤖 オムニの案は使わない、にしました（人が対応）。</div>`;
+  const why=(o.why||[]).map(w=>`<li${/→|無い|過ぎ|キャンセル|済み/.test(w)?' style="color:#b4232c"':""}>${esc(w)}</li>`).join("");
+  if(o.verdict!=="ok"||!o.ask)return `<div class="om-ok" style="background:#fdecec;border-color:#f3b4b4;margin-top:8px"><b>🤖 オムニ：人が判断してください</b><ul style="margin:4px 0 0;padding-left:1.2em;font-weight:500">${why}</ul></div>`;
+  const kk=esc(k).replace(/'/g,"");
+  const btn=ps==="busy"?`<div class="om-ok">送っています…</div>`
+    :ps==="cf"?`<div class="om-ok">この文を<b>${esc(o.via||"")}</b>でお客様に送ります。よろしいですか？<div class="acts"><button class="btn ok" onclick="payGo('${kk}','same')">はい、送る</button><button class="btn" onclick="OMPY['${kk}']='';renderAct()">やめる</button></div></div>`
+    :`<div class="acts" style="margin-top:0"><button class="btn ok" onclick="OMPY['${kk}']='cf';renderAct()">はい、送る</button><button class="btn" onclick="payGo('${kk}','rejected')">いいえ（自分で対応する）</button></div>`;
+  return `<div class="om-ok" style="background:#eefbf3;border-color:#b7e4c7;margin-top:8px"><div>🤖 <b>オムニ：${esc(o.ask)}</b></div><ul style="margin:4px 0 6px;padding-left:1.2em;font-weight:500">${why}</ul><div class="mut" style="margin-bottom:3px">お客様に届く文</div><div class="om-draft" style="white-space:pre-wrap">${esc(o.text||"")}</div>${btn}</div>`;}
+async function payGo(k,outcome){const [store,src,...r]=k.split("|"),id=r.join("|");
+  const ACT0=getActor();if(!ACT0){toast("承認する人の名前を入れてください");return;}
+  OMPY[k]="busy";renderAct();
+  try{const j=await ef(MAIN,MAIN_ANON,"omni-desk",{admin_pin:getPin(),action:"pay_decide",store,src,id,outcome,actor_name:ACT0});if(!j||j.ok===false)throw new Error((j&&j.error)||"ng");
+    OMPY[k]=outcome==="same"?"done":"no";toast(outcome==="same"?"お客様に送りました（"+({line:"LINE",mail:"メール",rakuten:"楽天の画面"}[j.sent]||j.sent||"")+"）":"オムニの案は使わない、にしました");}
+  catch(e){OMPY[k]="";toast("できませんでした："+e.message);}renderAct();}
 function renderUnp(){renderAct();}
 /* ★2026-11-14 nosh「やること」：通知の種類（Slack の【店｜種類】と同じ6つ）で数え、1件ずつ「すること・この先の手順・進み具合」を並べる */
 const YK=[["omni","チャット返事（オムニの案）","#0e7490"],["req","依頼に返事","#d97706"],["voice","お客様の知らせ","#2563eb"],["late","スタッフ（未確認・未完了・サポート）","#dc2626"],["prep","準備が足りない","#7c3aed"],["money","お金","#0f766e"],["fleet","配車・取込","#475569"]];
@@ -960,7 +985,7 @@ function yCard(it){const C=YK.find(y=>y[0]===it.c),B=BUCK[it.bk]||{n:"",c:"#3341
   }else if(it.unp){const x=it.unp,r=x.res||{},st=x.status==="overdue"?"🔴 期限切れ":x.status==="due_soon"?"🟠 期限まで24時間":x.status==="link_failed"?"⚠️ リンクなし":"未入金";
     ttl=`<b class="ty">💳 未払い（${esc(x.kind_jp||"追加")}） ¥${(+x.amount||0).toLocaleString()}</b>`;
     meta=[r.start_date?"📅 "+md(r.start_date)+" 出発":"","👤 "+esc(r.name||"-")+" 様","👷 本部"];
-    doH=`<div>${esc(x.detail||"")}</div><div class="mut" style="margin-top:4px">受け渡しや電話のときに「マイページからお支払いください」とご案内ください。</div>`;
+    doH=`<div>${esc(x.detail||"")}</div><div class="mut" style="margin-top:4px">受け渡しや電話のときに「マイページからお支払いください」とご案内ください。</div>`+omPayHtml(x);
     next=["お客様のマイページに「支払う」ボタンが出ている","入金は自動で確認（済むとここから消える）"];
     prog=[[hmOf(x.created_at),"未払いを検知"],["",st,1]];
   }
