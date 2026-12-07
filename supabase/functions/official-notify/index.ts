@@ -316,6 +316,13 @@ Deno.serve(async (req) => {
         // 重複防止：{store}_line_sends に同action+予約が無いか
         const done = await sbGet(S.sends, `resv_no=eq.${encodeURIComponent(r.id)}&action=eq.${t.action}&select=resv_no&limit=1`);
         if (done[0]) continue;
+        // ★2026-12-07 nosh「御礼ボタンで送った方には翌日の御礼を送らない」：口コミのお願い（review_req）を送った予約には翌日の御礼メールを送らない。
+        //   確かめられなかった時も送らない（誤送信防止＝1通欠けても2通届くよりよい）
+        if (t.action === "mail_thanks") {
+          const rq = await fetch(`${SB_URL}/rest/v1/${S.sends}?resv_no=eq.${encodeURIComponent(r.id)}&action=eq.review_req&status=in.(sent,mailed,rax)&select=resv_no&limit=1`, { headers: H });
+          if (!rq.ok) { console.error("review_req check failed", r.id, rq.status); continue; }
+          if (((await rq.json()) as any[])[0]) continue;
+        }
         // 2026-11-08 LINEをつないだ人には、LINEで同じ時期に届く案内のメールを送らない（2通防止）
         if ((LINE_TWIN[t.action] || []).includes(S.store)) {
           const lk = await sbGet(`${S.store}_line_links`, `resv_no=eq.${encodeURIComponent(r.id)}&line_user_id=not.is.null&select=resv_no&limit=1`);

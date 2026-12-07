@@ -48,8 +48,12 @@ Deno.serve(async (req) => {
   if (!links.length) return json({ ok: true, store, returned: active.length, registered: 0 });
 
   // 既に御礼送信済みは除外
+  // ★2026-12-07 nosh「御礼ボタンで送った方には翌日の御礼を送らない」：口コミのお願い（review_req）を送った予約も除外。
+  //   確かめられなかった時はこの日は送らない（誤送信防止）
   const linkIds = (links as any[]).map((l) => l.resv_no);
-  const sent = await sbGet(`${S.sends}?action=eq.thanks&status=eq.sent&resv_no=in.(${linkIds.map(enc).join(",")})&select=resv_no`);
+  const sr = await fetch(`${SB_URL}/rest/v1/${S.sends}?action=in.(thanks,review_req)&status=in.(sent,mailed,rax)&resv_no=in.(${linkIds.map(enc).join(",")})&select=resv_no`, { headers: H });
+  if (!sr.ok) return json({ ok: false, store, error: "sent_check_failed:" + sr.status });
+  const sent = await sr.json();
   const sentSet = new Set((sent as any[]).map((s) => s.resv_no));
 
   const results: any[] = [];
