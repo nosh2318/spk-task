@@ -121,7 +121,7 @@ body{font-family:-apple-system,BlinkMacSystemFont,'Segoe UI','Hiragino Kaku Goth
 //    - index.html(このローダー)は絶対キャッシュしない = 常にネットワークで最新版を取得
 //    - sw.js は SW_V(=?v値)を含むキャッシュキーで、版が上がれば旧キャッシュを自動掃除
 //    - sw.js?v=<版> を上げれば .update() で確実に新SWへ入替 → activateで旧キャッシュ全削除
-var CV='spk-v1258';
+var CV='spk-v1259';
 if('serviceWorker' in navigator){
   navigator.serviceWorker.register('./sw.js?v=1069').then(function(r){try{r.update();}catch(e){}}).catch(function(){});
 }
@@ -814,6 +814,7 @@ const DB = {
     DB._staffHasWageCols=hasWageCols;
     if(!hasWageCols&&data.length>0)console.warn("[fetchStaff] ⚠️ staffテーブルにhourly_wageカラムなし");
     const dbStaff=(data||[]).map(s=>({name:s.name,type:s.type,memo:s.memo||"",staffCode:s.staff_code||"",staffPin:s.staff_pin||"",hourlyWage:s.hourly_wage||0,transportCost:s.transport_cost||0,monthlySalary:s.monthly_salary||0,dailyWage:s.daily_wage||0,breakMinutes:s.break_minutes||0,fixedDays:s.fixed_days||"",shiftPref:(()=>{try{return s.shift_pref?JSON.parse(s.shift_pref):null;}catch(e){return null;}})()}));
+    DB._staffBase={};dbStaff.forEach((x,i)=>{DB._staffBase[x.name]=DB._staffRowOf(x,i);});
     // DB側にhourly_wage等カラムがない場合、localStorageの値をマージ→差異あればDBに自動プッシュ
     const lsStaff=DB._staffLsLoad();
     let needPush=false;
@@ -830,21 +831,21 @@ const DB = {
     if(needPush&&hasWageCols){console.log("[staffSync] LS→DB push: wage data merged");DB.saveStaff(dbStaff).catch(e=>console.error("[staffSync]",e));}
     return dbStaff;},
   _staffHasWageCols:null, // null=未確認, true=あり, false=なし
+  /* ★2026-12-10 古い画面の丸ごと保存で他人の給与を戻さない(仙庭さん交通費が0→500に戻る件): 読込時の値(_staffBase)から変えた人の変えた列だけ書く。全員upsertはしない。 */
+  _staffBase:{},
+  _staffRowOf(s,i){return {name:s.name,type:s.type,memo:s.memo||"",sort_order:i,active:true,staff_code:(s.staffCode||"").trim()||null,staff_pin:(s.staffPin||"").trim()||null,hourly_wage:s.hourlyWage||0,transport_cost:s.transportCost||0,monthly_salary:s.monthlySalary||0,daily_wage:s.dailyWage||0,break_minutes:s.breakMinutes||0,fixed_days:s.fixedDays||"",shift_pref:(s.shiftPref&&Object.values(s.shiftPref).some(v=>v&&String(v).trim()))?JSON.stringify(s.shiftPref):null};},
   async saveStaff(arr){DB._staffLsSave(arr);if(!sb)return;
-    const rows=arr.map((s,i)=>({name:s.name,type:s.type,memo:s.memo||"",sort_order:i,active:true,staff_code:(s.staffCode||"").trim()||null,staff_pin:(s.staffPin||"").trim()||null,hourly_wage:s.hourlyWage||0,transport_cost:s.transportCost||0,monthly_salary:s.monthlySalary||0,daily_wage:s.dailyWage||0,break_minutes:s.breakMinutes||0,fixed_days:s.fixedDays||"",shift_pref:(s.shiftPref&&Object.values(s.shiftPref).some(v=>v&&String(v).trim()))?JSON.stringify(s.shiftPref):null}));
-    const{error}=await sb.from("staff").upsert(rows,{onConflict:"name"});
-    if(error){
-      dbLog("saveStaff",false,error.message);
-      // カラム不在エラーの場合、給与カラムなしでリトライ
-      if(error.message&&(error.message.includes("hourly_wage")||error.message.includes("transport_cost")||error.message.includes("monthly_salary")||error.message.includes("column"))){
-        DB._staffHasWageCols=false;
-        console.warn("[saveStaff] 給与カラムなし→カラムなしで再保存");
-        const rows2=arr.map((s,i)=>({name:s.name,type:s.type,memo:s.memo||"",sort_order:i,active:true}));
-        const{error:e2}=await sb.from("staff").upsert(rows2,{onConflict:"name"});
-        if(e2)dbLog("saveStaff(retry)",false,e2.message);
-        else dbLog("saveStaff(retry)",true,arr.length+"件(給与カラムなし)");
-      }
-    }else{DB._staffHasWageCols=true;dbLog("saveStaff",true,arr.length+"件保存");}
+    let n=0,err=null;
+    for(let i=0;i<arr.length;i++){
+      const r=DB._staffRowOf(arr[i],i),b=DB._staffBase[r.name];
+      if(!b){const{error}=await sb.from("staff").upsert([r],{onConflict:"name"});if(error)err=error;else{DB._staffBase[r.name]={...r};n++;}continue;}
+      const d={};Object.keys(r).forEach(k=>{if(r[k]!==b[k])d[k]=r[k];});
+      if(!Object.keys(d).length)continue;
+      const{error}=await sb.from("staff").update(d).eq("name",r.name);
+      if(error)err=error;else{DB._staffBase[r.name]={...b,...d};n++;}
+    }
+    if(err){dbLog("saveStaff",false,err.message);if(err.message&&err.message.includes("column"))DB._staffHasWageCols=false;}
+    else{DB._staffHasWageCols=true;dbLog("saveStaff",true,n+"件保存(変更分のみ)");}
   },
   async deleteStaff(name){if(!sb)return;const{error}=await sb.from("staff").delete().eq("name",name);if(error)dbLog("deleteStaff",false,error.message);else dbLog("deleteStaff",true,name);},
   // スタッフ名変更時に shifts / spk_attendance も一括カスケード更新
@@ -26921,7 +26922,7 @@ function VehicleRankingTab({vehicles,data,fleet,store}){
     </details>
   </div>;
 }
-const APP_VERSION="v4.7.774";
+const APP_VERSION="v4.7.775";
 // ★ 2026-05-11: APP起動時にDBへ現在バージョンを記録（GAS監視→Slack通知用）
 setTimeout(async function(){
   try{
