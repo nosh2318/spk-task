@@ -123,7 +123,7 @@ body{font-family:-apple-system,BlinkMacSystemFont,'Segoe UI','Hiragino Kaku Goth
 //    - sw.js?v=<版> を上げれば .update() で確実に新SWへ入替 → activateで旧キャッシュ全削除
 var CV='spk-v1260';
 if('serviceWorker' in navigator){
-  navigator.serviceWorker.register('./sw.js?v=1075').then(function(r){try{r.update();}catch(e){}}).catch(function(){});
+  navigator.serviceWorker.register('./sw.js?v=1076').then(function(r){try{r.update();}catch(e){}}).catch(function(){});
 }
 </script>
 <script>
@@ -543,28 +543,38 @@ window.spkLateFee=async function(rid){
   const bx=document.createElement("div");bx.style.cssText="background:#fff;border-radius:14px;max-width:420px;width:100%;max-height:90vh;overflow:auto;padding:16px;font-size:13px;color:#1e293b;box-shadow:0 10px 30px rgba(0,0,0,.3)";
   ov.appendChild(bx);document.body.appendChild(ov);
   const close=()=>{try{ov.remove();}catch(e){}};ov.addEventListener("click",e=>{if(e.target===ov)close();});
-  let hm="",parking=0,manual="",note="",q=null,ex=[],busy=false,step=0,msg="";
+  let hm="",parking=0,manual="",note="",q=null,ex=[],busy=false,step=0,msg="",ap=null,noAp=false,nstep=0;
+  /* ★2026-12-14 nosh「お待ちします＝請求はおかしい」「お受けできない＝料金発生だろ」「連絡なしの場合にこちらから通知を送れるようにして」 */
+  const apHtml=()=>{if(!ap)return"";const nt=(ap.nudges||[])[0];const nl=nt?`<br><span style="font-size:11px;color:#64748b">お客様の連絡：${esc(nt.note||"")}</span>`:"";
+    if(ap.contact==="approved")return`<div style="background:#dcfce7;border-radius:8px;padding:8px;margin-bottom:10px;font-size:12px;color:#166534"><b>✅ 店舗が「${esc(ap.approved_until?ap.approved_until+"まで":"")}お待ちします」と承認済み</b><br>承認した返却は無料です（遅延損害金はかかりません）。${nl}</div>`;
+    if(ap.contact==="ng")return`<div style="background:#fee2e2;border-radius:8px;padding:8px;margin-bottom:10px;font-size:12px;color:#991b1b"><b>「お受けできません」と返答済み</b><br>19:00を過ぎて返却されたら請求します。${nl}</div>`;
+    if(ap.contact==="pending")return`<div style="background:#fef3c7;border-radius:8px;padding:8px;margin-bottom:10px;font-size:12px;color:#92400e"><b>お客様から遅れの連絡あり・店の返事が記録にありません</b>${nl}<label style="display:flex;gap:6px;align-items:center;margin-top:6px;font-weight:700"><input data-f="noap" type="checkbox" ${noAp?"checked":""}> 店舗は承認していない（「お待ちします」と伝えていない）</label></div>`;
+    return`<div style="background:#f1f5f9;border-radius:8px;padding:8px;margin-bottom:10px;font-size:12px"><b>お客様から遅れの連絡はありません</b></div>`;};
   const paint=()=>{
     const priced=q&&q.priced;const base=manual!==""?Number(manual)||0:(q&&q.amount)||0;const total=base+(Number(parking)||0);
+    const blocked=!ap||ap.contact==="approved"||(ap.contact==="pending"&&!noAp);
     bx.innerHTML=`<div style="display:flex;justify-content:space-between;align-items:center"><b style="font-size:15px">⏰ 返却遅延の損害金</b><button data-x="close" style="border:none;background:none;font-size:18px;cursor:pointer">✕</button></div>
-    <div style="font-size:11px;color:#64748b;margin:4px 0 10px">予約 ${esc(rid)}${q&&q.ret?` ／ 予定の返却 ${esc(q.ret)}`:""}<br>営業時間外の返却は原則お受けしていません。事前相談で店舗が承認した場合の料金です（約款 細則1）。19:00までの返却は0円。</div>
+    <div style="font-size:11px;color:#64748b;margin:4px 0 10px">予約 ${esc(rid)}${q&&q.ret?` ／ 予定の返却 ${esc(q.ret)}`:""}<br>店舗の承認なしで19:00を過ぎて返却された場合の料金です（約款 細則1）。店舗が「お待ちします」と承認した返却は無料。19:00までの返却は0円。</div>
+    ${apHtml()}
+    ${ap&&ap.contact!=="approved"?`<button data-x="notice" ${busy?"disabled":""} style="width:100%;padding:9px;border:1px solid #f59e0b;border-radius:10px;font-size:13px;font-weight:700;cursor:pointer;background:${nstep?"#f59e0b":"#fffbeb"};color:${nstep?"#fff":"#b45309"};margin-bottom:4px">${nstep?"もう一度押すと送ります（LINE・なければメール）":"📩 遅延に関するご請求のご案内を送る"}</button><div style="font-size:11px;color:#64748b;margin-bottom:10px">連絡がないまま返却時間を過ぎたお客様へ。19時を過ぎた場合の料金と、マイページで遅れを知らせる方法を案内します（金額の請求はまだしません）。</div>`:""}
     ${ex.length?`<div style="background:#fef9c3;border-radius:8px;padding:8px;margin-bottom:10px;font-size:12px"><b>この予約の遅延損害金</b>${ex.map(x=>`<div style="display:flex;justify-content:space-between;gap:6px;margin-top:4px"><span>${esc(x.detail)}<br><b>${yen(x.amount)}</b> ・ ${x.status==="paid"?"<span style='color:#16a34a'>支払い済み</span>":"<span style='color:#dc2626'>未払い</span>"}</span>${x.status!=="paid"?`<button data-cancel="${esc(x.id)}" style="font-size:11px;padding:3px 8px;border-radius:6px;border:1px solid #dc2626;color:#dc2626;background:#fff;cursor:pointer;white-space:nowrap">取り消す</button>`:""}</div>`).join("")}</div>`:""}
     <label style="display:block;font-weight:700;margin-bottom:6px">実際の返却時刻<input data-f="hm" type="time" value="${esc(hm)}" style="display:block;width:100%;font-size:16px;padding:8px;border:1px solid #cbd5e1;border-radius:8px;margin-top:4px"></label>
     ${q?`<div style="background:#f1f5f9;border-radius:8px;padding:8px;margin-bottom:8px">${esc(q.band)}：<b>${priced?yen(q.amount):"自動で出せません（下に金額を入力）"}</b>${q.day_amount?`<br><span style="font-size:11px;color:#64748b">1日分（上限）＝${yen(q.day_amount)}（${esc(q.day_detail||"")}＋補償1日分）</span>`:""}</div>`:""}
     <label style="display:block;font-weight:700;margin-bottom:6px">駐車料金（21時過ぎで翌朝回収のとき・円）<input data-f="parking" type="number" min="0" step="100" value="${parking||""}" placeholder="0" style="display:block;width:100%;font-size:16px;padding:8px;border:1px solid #cbd5e1;border-radius:8px;margin-top:4px"></label>
     <details ${manual!==""||(q&&!priced)?"open":""} style="margin-bottom:6px"><summary style="font-size:11px;color:#64748b;cursor:pointer">金額を手で直す（お客様の責任でない遅れ＝請求しない、など）</summary><input data-f="manual" type="number" min="0" step="100" value="${esc(manual)}" placeholder="自動の金額を使う" style="width:100%;font-size:15px;padding:8px;border:1px solid #cbd5e1;border-radius:8px;margin-top:4px"></details>
-    <label style="display:block;font-weight:700;margin-bottom:8px">メモ（承認の経緯など・お客様には出ません）<input data-f="note" value="${esc(note)}" style="display:block;width:100%;font-size:14px;padding:8px;border:1px solid #cbd5e1;border-radius:8px;margin-top:4px"></label>
+    <label style="display:block;font-weight:700;margin-bottom:8px">メモ（遅れの経緯など・お客様には出ません）<input data-f="note" value="${esc(note)}" style="display:block;width:100%;font-size:14px;padding:8px;border:1px solid #cbd5e1;border-radius:8px;margin-top:4px"></label>
     <div style="display:flex;justify-content:space-between;align-items:baseline;border-top:1px solid #e2e8f0;padding-top:8px"><b>請求の合計</b><b style="font-size:22px;color:#0f172a">${yen(total)}</b></div>
     ${msg?`<div style="margin-top:8px;font-size:12px;color:${/^✅/.test(msg)?"#16a34a":"#dc2626"}">${esc(msg)}</div>`:""}
-    <button data-x="go" ${busy||!hm||total<=0?"disabled":""} style="margin-top:10px;width:100%;padding:12px;border:none;border-radius:10px;font-size:15px;font-weight:800;cursor:pointer;background:${step?"#dc2626":"#0f172a"};color:#fff;opacity:${busy||!hm||total<=0?.4:1}">${busy?"処理中…":step?"もう一度押すと請求します（お客様に案内が届きます）":"マイページで請求する"}</button>
+    <button data-x="go" ${busy||!hm||total<=0||blocked?"disabled":""} style="margin-top:10px;width:100%;padding:12px;border:none;border-radius:10px;font-size:15px;font-weight:800;cursor:pointer;background:${step?"#dc2626":"#0f172a"};color:#fff;opacity:${busy||!hm||total<=0||blocked?.4:1}">${busy?"処理中…":step?"もう一度押すと請求します（お客様に案内が届きます）":"マイページで請求する"}</button>
     <div style="font-size:11px;color:#64748b;margin-top:6px">請求すると、マイページの「お支払い」にカード払いのボタンが出て、LINE（なければメール）で案内します。支払われるまで毎朝Slackに出ます。</div>`;
-    bx.querySelectorAll("[data-f]").forEach(el=>{el.addEventListener("change",async e=>{const f=el.getAttribute("data-f"),v=el.value;if(f==="hm"){hm=v;step=0;await load();}else{if(f==="parking")parking=Number(v)||0;if(f==="manual")manual=v;if(f==="note")note=v;step=0;paint();}});});
+    bx.querySelectorAll("[data-f]").forEach(el=>{el.addEventListener("change",async e=>{const f=el.getAttribute("data-f"),v=el.value;if(f==="noap"){noAp=el.checked;step=0;paint();return;}if(f==="hm"){hm=v;step=0;await load();}else{if(f==="parking")parking=Number(v)||0;if(f==="manual")manual=v;if(f==="note")note=v;step=0;paint();}});});
     bx.querySelectorAll("[data-x=close]").forEach(el=>el.onclick=close);
     bx.querySelectorAll("[data-cancel]").forEach(el=>el.onclick=async()=>{if(busy)return;busy=true;paint();try{await call({action:"cancel",id:el.getAttribute("data-cancel"),reason:"スタッフが取り消し"});msg="✅ 取り消しました";}catch(e){msg="❌ "+e.message;}busy=false;await load(true);});
+    const nb=bx.querySelector("[data-x=notice]");if(nb)nb.onclick=async()=>{if(busy)return;if(!nstep){nstep=1;paint();return;}busy=true;paint();try{await call({action:"notice",reservation_id:rid});msg="✅ ご案内を送りました";}catch(e){msg="❌ "+e.message;}nstep=0;busy=false;paint();};
     const go=bx.querySelector("[data-x=go]");if(go)go.onclick=async()=>{if(busy)return;if(!step){step=1;paint();return;}busy=true;paint();
-      try{const d=await call({action:"charge",reservation_id:rid,hm,parking:Number(parking)||0,amount:manual===""?undefined:Number(manual)||0,note});msg="✅ 請求しました。"+(d.sent?"お客様に案内を送りました。":"案内は送れませんでした（マイページには出ています）。");step=0;manual="";}catch(e){msg="❌ "+e.message;step=0;}busy=false;await load(true);};
+      try{const d=await call({action:"charge",reservation_id:rid,hm,parking:Number(parking)||0,amount:manual===""?undefined:Number(manual)||0,note,no_approval:noAp});msg="✅ 請求しました。"+(d.sent?"お客様に案内を送りました。":"案内は送れませんでした（マイページには出ています）。");step=0;manual="";}catch(e){msg="❌ "+e.message;step=0;}busy=false;await load(true);};
   };
-  const load=async(keepMsg)=>{if(!keepMsg)msg="";try{const d=await call({action:"quote",reservation_id:rid,hm:hm||"19:00"});ex=d.existing||[];q=hm?{...d.quote,ret:(d.return_date||"")+" "+(d.return_time||"")}:{band:"返却時刻を入れてください",priced:false,amount:0,ret:(d.return_date||"")+" "+(d.return_time||"")};if(!hm){q.priced=true;q.amount=0;}}catch(e){msg="❌ "+e.message;}paint();};
+  const load=async(keepMsg)=>{if(!keepMsg)msg="";try{const d=await call({action:"quote",reservation_id:rid,hm:hm||"19:00"});ex=d.existing||[];ap=d.approval||null;q=hm?{...d.quote,ret:(d.return_date||"")+" "+(d.return_time||"")}:{band:"返却時刻を入れてください",priced:false,amount:0,ret:(d.return_date||"")+" "+(d.return_time||"")};if(!hm){q.priced=true;q.amount=0;}}catch(e){msg="❌ "+e.message;}paint();};
   paint();await load();
 };
 
@@ -27100,7 +27110,7 @@ function VehicleRankingTab({vehicles,data,fleet,store}){
     </details>
   </div>;
 }
-const APP_VERSION="v4.7.782";
+const APP_VERSION="v4.7.783";
 // ★ 2026-05-11: APP起動時にDBへ現在バージョンを記録（GAS監視→Slack通知用）
 setTimeout(async function(){
   try{
