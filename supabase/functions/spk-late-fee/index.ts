@@ -13,6 +13,7 @@
 // 2026-12-14 nosh「お待ちします＝請求はおかしい」「お受けできない＝料金発生だろ」：
 //   店舗が「◯時までお待ちします」(mypage_nudges late_wait・帰り)と返した予約は無料 → charge しない。
 //   「お受けできません」(late_ng)・連絡なし で 19:00 を過ぎて返却 → 請求する。連絡はあったが店の返事が記録にない時は、スタッフが「承認していない」を確かめてから。
+// 2026-12-14 nosh カード「承認した時刻を過ぎたら請求」：承認（late_wait）でも、返却時刻が「◯時までお待ちします」の時刻を過ぎたら請求できる（金額は返却時刻の帯のまま）。
 // deploy: --no-verify-jwt（関数の中でスタッフのログイン／cron の鍵を確かめる）
 function __newKey(env: string, name: string): string { try { return (JSON.parse(Deno.env.get(env) || "{}") as Record<string, string>)[name] || ""; } catch { return ""; } }
 const SB_URL = Deno.env.get("SUPABASE_URL")!;
@@ -66,10 +67,13 @@ async function slack(text: string) {
 const adminUrl = (rid: string) => `https://nosh2318.github.io/spk-task/mypage-active.html?tab=list&bucket=hdm_spk&rid=${enc(rid)}`;
 const FEE_TABLE = "・19:00〜20:00のご返却 3,300円\n・20:00〜21:00のご返却 6,600円\n・21:00を過ぎた場合 翌日のご返却扱い（1日分の料金＋回収までの駐車料金）\n※上限は1日分です";
 const custMsg = (amt: number, det: string, myUrl: string, remind = false) =>
-  `【HANDYMAN 札幌デリバリー】${remind ? "【再送】" : ""}ご返却の際の遅延損害金のお支払いをお願いいたします。\n${det}\n合計 ${yen(amt)}\nマイページの「お支払い」から、カードでお支払いいただけます。\n${myUrl}\n※営業時間（19:00）を過ぎてのご返却で、事前のご相談による店舗の承認がなかった場合にいただく料金です（約款 細則1）。`;
-// 連絡なしで遅れている・遅れたお客様への案内（金額はまだ決めない）
-const noticeMsg = (myUrl: string) =>
-  `【HANDYMAN 札幌デリバリー】遅延に関するご請求のご案内\nご予約のご返却時間を過ぎておりますが、まだご連絡をいただけておりません。\n弊社の営業時間は19:00までです。事前のご相談による店舗の承認がないまま、19:00を過ぎてのご返却となった場合は、約款（細則1）にもとづき、次の遅延損害金をいただいております。\n${FEE_TABLE}\nご返却の見込みを、マイページの「少し遅れます」からお知らせください。ご請求となった場合も、マイページの「お支払い」からカードでお支払いいただけます。\n${myUrl}\nお急ぎいただくことで事故などがあってはいけませんので、道中どうぞお気をつけてお戻りくださいませ。`;
+  `【HANDYMAN 札幌デリバリー】${remind ? "【再送】" : ""}ご返却の際の遅延損害金のお支払いをお願いいたします。\n${det}\n合計 ${yen(amt)}\nマイページの「お支払い」から、カードでお支払いいただけます。\n${myUrl}\n※営業時間（19:00）を過ぎてのご返却で、事前のご相談による店舗の承認がなかった場合、または承認したお時間を過ぎた場合にいただく料金です（約款 細則1）。`;
+// 日付をまたいだ返却（0:00〜8:59）は翌日として数える
+const toMin = (h: string) => { const m = String(h || "").match(/^(\d{1,2}):(\d{2})/); if (!m) return NaN; const v = +m[1] * 60 + +m[2]; return v < 540 ? v + 1440 : v; };
+const jstHm = () => new Date(Date.now() + 9 * 3600e3).toISOString().slice(11, 16);
+// 連絡なし（または承認した時刻を過ぎた）お客様への案内（金額はまだ決めない）
+const noticeMsg = (myUrl: string, lim = "") =>
+  `【HANDYMAN 札幌デリバリー】遅延に関するご請求のご案内\n${lim ? `お約束の${lim}を過ぎておりますが、まだご返却を確認できておりません。\n店舗が承認したお時間を過ぎてのご返却となった場合は` : `ご予約のご返却時間を過ぎておりますが、まだご連絡をいただけておりません。\n弊社の営業時間は19:00までです。事前のご相談による店舗の承認がないまま、19:00を過ぎてのご返却となった場合は`}、約款（細則1）にもとづき、次の遅延損害金をいただいております。\n${FEE_TABLE}\nご返却の見込みを、マイページの「少し遅れます」からお知らせください。ご請求となった場合も、マイページの「お支払い」からカードでお支払いいただけます。\n${myUrl}\nお急ぎいただくことで事故などがあってはいけませんので、道中どうぞお気をつけてお戻りくださいませ。`;
 
 Deno.serve(async (req) => {
   const origin = req.headers.get("origin");
@@ -136,11 +140,12 @@ Deno.serve(async (req) => {
   const approval = { contact, approved_until: ok ? (ok.reply_time || "") : "", nudges: nudges.slice(0, 5).map((n) => ({ note: n.note, reply: n.reply, reply_time: n.reply_time, created_at: n.created_at })) };
   const myUrl = r0.mypage_token ? `https://nosh2318.github.io/spk-task/my.html?t=${r0.mypage_token}` : "";
 
+  const lim = ok ? String(ok.reply_time || "") : "";
   if (action === "notice") {
-    if (contact === "approved") return json({ error: "この予約は店舗が「お待ちします」と承認済みです（遅延損害金はかかりません）" }, 409, origin);
+    if (contact === "approved" && (!lim || toMin(jstHm()) <= toMin(lim))) return json({ error: `店舗が「${lim ? lim + "まで" : ""}お待ちします」と承認済みです（その時刻までは遅延損害金はかかりません）` }, 409, origin);
     if (!myUrl) return json({ error: "マイページのURLがありません（予約にマイページが無い）" }, 400, origin);
-    const sent = await notifyCustomer(rid, noticeMsg(myUrl));
-    await slack(`【札幌｜お金／未払い・入金】遅延に関するご請求のご案内を${sent ? "送りました" : "送れませんでした"}（${who.email.replace(/@.*/, "")}・連絡${contact === "none" ? "なし" : contact === "ng" ? "あり／お受けできないと返答" : "あり／店の返事なし"}）\n返却予定 ${r0.return_date || ""} ${String(r0.return_time || "").slice(0, 5)}\n${adminUrl(rid)}`);
+    const sent = await notifyCustomer(rid, noticeMsg(myUrl, contact === "approved" ? lim : ""));
+    await slack(`【札幌｜お金／未払い・入金】遅延に関するご請求のご案内を${sent ? "送りました" : "送れませんでした"}（${who.email.replace(/@.*/, "")}・連絡${contact === "none" ? "なし" : contact === "ng" ? "あり／お受けできないと返答" : contact === "approved" ? `あり／${lim}まで承認・その時刻を過ぎた` : "あり／店の返事なし"}）\n返却予定 ${r0.return_date || ""} ${String(r0.return_time || "").slice(0, 5)}\n${adminUrl(rid)}`);
     return sent ? json({ ok: true, sent }, 200, origin) : json({ error: "送れませんでした（LINE・メールとも届け先なし）" }, 502, origin);
   }
 
@@ -149,7 +154,7 @@ Deno.serve(async (req) => {
   if (action === "quote") return json({ ok: true, quote: q, return_date: r0.return_date, return_time: r0.return_time, existing, approval }, 200, origin);
 
   if (action === "charge") {
-    if (contact === "approved") return json({ error: `店舗が「${ok.reply_time ? ok.reply_time + "まで" : ""}お待ちします」と承認しているため、遅延損害金はかかりません` }, 409, origin);
+    if (contact === "approved" && (!lim || !(toMin(hm) > toMin(lim)))) return json({ error: `店舗が「${lim ? lim + "まで" : ""}お待ちします」と承認しているため、${lim ? "その時刻までの返却には" : ""}遅延損害金はかかりません` }, 409, origin);
     if (contact === "pending" && !p.no_approval) return json({ error: "お客様から遅れの連絡があります。店舗が承認していないことを確かめて、チェックを入れてください" }, 409, origin);
     if (existing.some((x) => x.status === "unpaid" || x.status === "link_failed")) return json({ error: "この予約には、まだ支払われていない遅延損害金があります（先に取り消してください）" }, 409, origin);
     const parking = Math.max(0, Math.min(50000, Math.round(Number(p.parking || 0)) || 0));
@@ -165,7 +170,7 @@ Deno.serve(async (req) => {
     const row = (await ins.json())[0];
     if (!lk) { await slack(`【札幌｜お金／決済リンク】⚠️ 遅延損害金の支払いリンクを作れませんでした ${yen(total)}\n${det}\n${adminUrl(rid)}`); return json({ error: "Squareの支払いリンクを作れませんでした（記録は残しました・Slackに通知）", row }, 502, origin); }
     const sent = myUrl ? await notifyCustomer(rid, custMsg(total, det, myUrl)) : false;
-    await slack(`【札幌｜お金／未払い・入金】遅延損害金を請求しました ${yen(total)}（${who.email.replace(/@.*/, "")}）（連絡${contact === "none" ? "なし" : contact === "ng" ? "あり／お受けできないと返答" : "あり／店の承認なしとスタッフが確認"}）\n${det}${p.note ? "\nメモ：" + String(p.note).slice(0, 100) : ""}\nお客様への案内：${sent ? "送信済み（LINEまたはメール）" : "送れませんでした（マイページには表示中）"}\n${adminUrl(rid)}`);
+    await slack(`【札幌｜お金／未払い・入金】遅延損害金を請求しました ${yen(total)}（${who.email.replace(/@.*/, "")}）（連絡${contact === "none" ? "なし" : contact === "ng" ? "あり／お受けできないと返答" : contact === "approved" ? `あり／${lim}まで承認・それを過ぎて返却` : "あり／店の承認なしとスタッフが確認"}）\n${det}${p.note ? "\nメモ：" + String(p.note).slice(0, 100) : ""}\nお客様への案内：${sent ? "送信済み（LINEまたはメール）" : "送れませんでした（マイページには表示中）"}\n${adminUrl(rid)}`);
     return json({ ok: true, row, url: lk.url, sent }, 200, origin);
   }
   return json({ error: "action不正" }, 400, origin);
