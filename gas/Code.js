@@ -842,6 +842,11 @@ function detectInsurance_(text) {
   var hasNocRakuten = /NOC補償[\s　×xＸ*]*[1-9]/i.test(text) || /NOC補償セット/i.test(text) || /免責補償\s*\+\s*NOC補償/i.test(text);
   var hasCdwRakuten = /免責補償別\s*[1-9]/i.test(text);
   if (hasNocRakuten) return 'NOC';                    // NOC加入（楽天両方/エアトリセット/スカイNOC）
+  // ★ 2026-12-13: 12/12の補償値上げで楽天のNOC項目名が変わった
+  //   那覇「安心ワイドパック（NOC分・免責補償と一緒に加入） N」／札幌・高松「安心ワイドパック NOC分（免責補償と一緒に加入） N」
+  //   旧「NOC補償 N」にしか合わず 免責 と誤判定していた（RC12461387410324580・RC72461386521553893）
+  if (/安心ワイドパック[^\n]*?[\s　×xＸ*][1-9]\s*(?:\n|$)/i.test(text)) return 'NOC';
+  if (/安心ワイドパック[^\n：:]*[：:\s]*あり/i.test(text)) return 'NOC';
   // NOC/安心パック「あり」を明示的に確認
   if (/レンタカー安心パック[：:\s]*あり/i.test(text)) return 'NOC';
   if (/安心パック[：:\s]*あり/i.test(text)) return 'NOC';
