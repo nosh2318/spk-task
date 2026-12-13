@@ -123,7 +123,7 @@ body{font-family:-apple-system,BlinkMacSystemFont,'Segoe UI','Hiragino Kaku Goth
 //    - sw.js?v=<版> を上げれば .update() で確実に新SWへ入替 → activateで旧キャッシュ全削除
 var CV='spk-v1260';
 if('serviceWorker' in navigator){
-  navigator.serviceWorker.register('./sw.js?v=1074').then(function(r){try{r.update();}catch(e){}}).catch(function(){});
+  navigator.serviceWorker.register('./sw.js?v=1075').then(function(r){try{r.update();}catch(e){}}).catch(function(){});
 }
 </script>
 <script>
@@ -528,6 +528,45 @@ async function sha256(str){
 
 /* ===== 駐車場（★2026-12-07 別プロジェクト parking-app から本体 main へ統合＝ログイン済みの sb をそのまま使う・ORG-20261124-141011-923）===== */
 let sbParking = sb;
+
+/* ===== ★2026-12-14 札幌 返却遅延の損害金（約款 細則1 最終版・nosh「やる」「マイページで支払わせる仕様で」「延長の判断は運営側のみ」）
+   返却タスク(c-)の「⏰遅延」→ 実際の返却時刻・駐車料金を入れる → 金額は spk_late_fee_quote（19〜20時3,300／20〜21時6,600／21時過ぎ1日分・上限1日分）
+   → 「請求する」で Square リンク＋マイページ「お支払い」＋LINE/メール。払われるまで毎朝Slack（EF spk-late-fee daily）。決めるのはスタッフだけ ===== */
+window.spkLateFee=async function(rid){
+  rid=String(rid||"").trim();if(!rid){alert("予約番号がありません");return;}
+  const EF=SUPABASE_URL+"/functions/v1/spk-late-fee";
+  const tok=async()=>{const{data}=await sb.auth.getSession();const t=data&&data.session&&data.session.access_token;if(!t)throw new Error("ログインが切れています。開き直してください");return t;};
+  const call=async(body)=>{const r=await fetch(EF,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({...body,staff_token:await tok()})});const d=await r.json().catch(()=>({}));if(!r.ok||d.error)throw new Error(d.error||("エラー "+r.status));return d;};
+  const yen=n=>"¥"+Number(n||0).toLocaleString("ja-JP");
+  const esc=s=>String(s==null?"":s).replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
+  const ov=document.createElement("div");ov.style.cssText="position:fixed;inset:0;background:rgba(15,23,42,.55);z-index:99999;display:flex;align-items:center;justify-content:center;padding:12px";
+  const bx=document.createElement("div");bx.style.cssText="background:#fff;border-radius:14px;max-width:420px;width:100%;max-height:90vh;overflow:auto;padding:16px;font-size:13px;color:#1e293b;box-shadow:0 10px 30px rgba(0,0,0,.3)";
+  ov.appendChild(bx);document.body.appendChild(ov);
+  const close=()=>{try{ov.remove();}catch(e){}};ov.addEventListener("click",e=>{if(e.target===ov)close();});
+  let hm="",parking=0,manual="",note="",q=null,ex=[],busy=false,step=0,msg="";
+  const paint=()=>{
+    const priced=q&&q.priced;const base=manual!==""?Number(manual)||0:(q&&q.amount)||0;const total=base+(Number(parking)||0);
+    bx.innerHTML=`<div style="display:flex;justify-content:space-between;align-items:center"><b style="font-size:15px">⏰ 返却遅延の損害金</b><button data-x="close" style="border:none;background:none;font-size:18px;cursor:pointer">✕</button></div>
+    <div style="font-size:11px;color:#64748b;margin:4px 0 10px">予約 ${esc(rid)}${q&&q.ret?` ／ 予定の返却 ${esc(q.ret)}`:""}<br>営業時間外の返却は原則お受けしていません。事前相談で店舗が承認した場合の料金です（約款 細則1）。19:00までの返却は0円。</div>
+    ${ex.length?`<div style="background:#fef9c3;border-radius:8px;padding:8px;margin-bottom:10px;font-size:12px"><b>この予約の遅延損害金</b>${ex.map(x=>`<div style="display:flex;justify-content:space-between;gap:6px;margin-top:4px"><span>${esc(x.detail)}<br><b>${yen(x.amount)}</b> ・ ${x.status==="paid"?"<span style='color:#16a34a'>支払い済み</span>":"<span style='color:#dc2626'>未払い</span>"}</span>${x.status!=="paid"?`<button data-cancel="${esc(x.id)}" style="font-size:11px;padding:3px 8px;border-radius:6px;border:1px solid #dc2626;color:#dc2626;background:#fff;cursor:pointer;white-space:nowrap">取り消す</button>`:""}</div>`).join("")}</div>`:""}
+    <label style="display:block;font-weight:700;margin-bottom:6px">実際の返却時刻<input data-f="hm" type="time" value="${esc(hm)}" style="display:block;width:100%;font-size:16px;padding:8px;border:1px solid #cbd5e1;border-radius:8px;margin-top:4px"></label>
+    ${q?`<div style="background:#f1f5f9;border-radius:8px;padding:8px;margin-bottom:8px">${esc(q.band)}：<b>${priced?yen(q.amount):"自動で出せません（下に金額を入力）"}</b>${q.day_amount?`<br><span style="font-size:11px;color:#64748b">1日分（上限）＝${yen(q.day_amount)}（${esc(q.day_detail||"")}＋補償1日分）</span>`:""}</div>`:""}
+    <label style="display:block;font-weight:700;margin-bottom:6px">駐車料金（21時過ぎで翌朝回収のとき・円）<input data-f="parking" type="number" min="0" step="100" value="${parking||""}" placeholder="0" style="display:block;width:100%;font-size:16px;padding:8px;border:1px solid #cbd5e1;border-radius:8px;margin-top:4px"></label>
+    <details ${manual!==""||(q&&!priced)?"open":""} style="margin-bottom:6px"><summary style="font-size:11px;color:#64748b;cursor:pointer">金額を手で直す（お客様の責任でない遅れ＝請求しない、など）</summary><input data-f="manual" type="number" min="0" step="100" value="${esc(manual)}" placeholder="自動の金額を使う" style="width:100%;font-size:15px;padding:8px;border:1px solid #cbd5e1;border-radius:8px;margin-top:4px"></details>
+    <label style="display:block;font-weight:700;margin-bottom:8px">メモ（承認の経緯など・お客様には出ません）<input data-f="note" value="${esc(note)}" style="display:block;width:100%;font-size:14px;padding:8px;border:1px solid #cbd5e1;border-radius:8px;margin-top:4px"></label>
+    <div style="display:flex;justify-content:space-between;align-items:baseline;border-top:1px solid #e2e8f0;padding-top:8px"><b>請求の合計</b><b style="font-size:22px;color:#0f172a">${yen(total)}</b></div>
+    ${msg?`<div style="margin-top:8px;font-size:12px;color:${/^✅/.test(msg)?"#16a34a":"#dc2626"}">${esc(msg)}</div>`:""}
+    <button data-x="go" ${busy||!hm||total<=0?"disabled":""} style="margin-top:10px;width:100%;padding:12px;border:none;border-radius:10px;font-size:15px;font-weight:800;cursor:pointer;background:${step?"#dc2626":"#0f172a"};color:#fff;opacity:${busy||!hm||total<=0?.4:1}">${busy?"処理中…":step?"もう一度押すと請求します（お客様に案内が届きます）":"マイページで請求する"}</button>
+    <div style="font-size:11px;color:#64748b;margin-top:6px">請求すると、マイページの「お支払い」にカード払いのボタンが出て、LINE（なければメール）で案内します。支払われるまで毎朝Slackに出ます。</div>`;
+    bx.querySelectorAll("[data-f]").forEach(el=>{el.addEventListener("change",async e=>{const f=el.getAttribute("data-f"),v=el.value;if(f==="hm"){hm=v;step=0;await load();}else{if(f==="parking")parking=Number(v)||0;if(f==="manual")manual=v;if(f==="note")note=v;step=0;paint();}});});
+    bx.querySelectorAll("[data-x=close]").forEach(el=>el.onclick=close);
+    bx.querySelectorAll("[data-cancel]").forEach(el=>el.onclick=async()=>{if(busy)return;busy=true;paint();try{await call({action:"cancel",id:el.getAttribute("data-cancel"),reason:"スタッフが取り消し"});msg="✅ 取り消しました";}catch(e){msg="❌ "+e.message;}busy=false;await load(true);});
+    const go=bx.querySelector("[data-x=go]");if(go)go.onclick=async()=>{if(busy)return;if(!step){step=1;paint();return;}busy=true;paint();
+      try{const d=await call({action:"charge",reservation_id:rid,hm,parking:Number(parking)||0,amount:manual===""?undefined:Number(manual)||0,note});msg="✅ 請求しました。"+(d.sent?"お客様に案内を送りました。":"案内は送れませんでした（マイページには出ています）。");step=0;manual="";}catch(e){msg="❌ "+e.message;step=0;}busy=false;await load(true);};
+  };
+  const load=async(keepMsg)=>{if(!keepMsg)msg="";try{const d=await call({action:"quote",reservation_id:rid,hm:hm||"19:00"});ex=d.existing||[];q=hm?{...d.quote,ret:(d.return_date||"")+" "+(d.return_time||"")}:{band:"返却時刻を入れてください",priced:false,amount:0,ret:(d.return_date||"")+" "+(d.return_time||"")};if(!hm){q.priced=true;q.amount=0;}}catch(e){msg="❌ "+e.message;}paint();};
+  paint();await load();
+};
 
 /* ===== Supabase DB ヘルパー ===== */
 function dbLog(op,ok,detail){console.log(`[DB ${ok?"✓":"✗"}] ${op}`,detail||"");}
@@ -18421,7 +18460,7 @@ function OPScreen({reservations,today,shifts,fleet,onFleetChange,onClose,onGoFle
                 {vh.no&&<span style={{fontWeight:700,color:"#2563eb"}}>{vh.no}</span>}
                 {t.vehicle&&<span>{t.vehicle}</span>}
                 {t.insurance&&<span style={{color:t.insurance==="NOC"?"#dc2626":"#059669",fontWeight:600}}>{t.insurance}</span>}{insOldTag(t)}
-                <OtaPayBadge ota={t.ota} rid={t.reservationId||t.reservation_id} isJPaidFn={(isJPaidFn||((id)=>((jalanPay&&jalanPay[id]||{}).payStatus==="完了")))} size={9}/>{(()=>{const ep=extraPayFn&&extraPayFn(t.reservationId||t.reservation_id);if(!ep)return null;const pd=ep.status==="paid";return <span title="オプション/補償の追加分" style={{fontSize:9,fontWeight:700,padding:"1px 5px",borderRadius:4,marginLeft:3,background:pd?"#dbeafe":"#fef9c3",color:pd?"#1d4ed8":"#a16207"}}>{pd?"追加済":"追加未"}</span>;})()}
+                <OtaPayBadge ota={t.ota} rid={t.reservationId||t.reservation_id} isJPaidFn={(isJPaidFn||((id)=>((jalanPay&&jalanPay[id]||{}).payStatus==="完了")))} size={9}/>{(()=>{const ep=extraPayFn&&extraPayFn(t.reservationId||t.reservation_id);if(!ep)return null;const pd=ep.status==="paid";return <span title="オプション/補償の追加分" style={{fontSize:9,fontWeight:700,padding:"1px 5px",borderRadius:4,marginLeft:3,background:pd?"#dbeafe":"#fef9c3",color:pd?"#1d4ed8":"#a16207"}}>{(ep.kind==="late"?"遅延":"追加")+(pd?"済":"未")}</span>;})()}{String(t._id||"").startsWith("c-")&&<button type="button" title="返却遅延の損害金（営業時間外の返却）をマイページで請求" onClick={e=>{e.stopPropagation();window.spkLateFee&&window.spkLateFee(t.reservationId||t.reservation_id);}} style={{fontSize:9,fontWeight:700,padding:"1px 6px",borderRadius:4,marginLeft:3,border:"1px solid #f59e0b",background:"#fffbeb",color:"#b45309",cursor:"pointer"}}>⏰遅延</button>}
                 {(()=>{const rP=taskPlaceResolved(t);if(!rP)return isPlaceMissing(t)?<PlaceAlert/>:null;const mu="https://www.google.com/maps/search/"+encodeURIComponent(rP);return <a href={mu} target="_blank" rel="noopener" style={{color:"#dc2626",textDecoration:"none",fontWeight:600}}>📍{rP}</a>;})()}
                 <ChgTag info={chgInfo(t,"place")}/>
                 <ChgTag info={chgInfo(t,"time")}/>
@@ -18777,7 +18816,7 @@ function OPScreen({reservations,today,shifts,fleet,onFleetChange,onClose,onGoFle
                 </div>}
                 <div style={{display:"flex",alignItems:"center",gap:6,marginTop:3,flexWrap:"wrap"}}>
                   {t.assignee?<span style={{fontSize:isMob?10:9,background:"#ede9fe",color:"#6d28d9",fontWeight:700,padding:"1px 6px",borderRadius:4}}>👤{t.assignee}</span>:(t.type!=="洗車"&&<span style={{fontSize:isMob?9:8,color:"#f59e0b",fontWeight:700}}>担当未定</span>)}<SpotBadge t={t} size={isMob?9:8}/>
-                  <OtaPayBadge ota={t.ota} rid={t.reservationId||t.reservation_id} isJPaidFn={(isJPaidFn||((id)=>((jalanPay&&jalanPay[id]||{}).payStatus==="完了")))} size={isMob?9:8}/>{(()=>{const ep=extraPayFn&&extraPayFn(t.reservationId||t.reservation_id);if(!ep)return null;const pd=ep.status==="paid";return <span title="オプション/補償の追加分" style={{fontSize:9,fontWeight:700,padding:"1px 5px",borderRadius:4,marginLeft:3,background:pd?"#dbeafe":"#fef9c3",color:pd?"#1d4ed8":"#a16207"}}>{pd?"追加済":"追加未"}</span>;})()}
+                  <OtaPayBadge ota={t.ota} rid={t.reservationId||t.reservation_id} isJPaidFn={(isJPaidFn||((id)=>((jalanPay&&jalanPay[id]||{}).payStatus==="完了")))} size={isMob?9:8}/>{(()=>{const ep=extraPayFn&&extraPayFn(t.reservationId||t.reservation_id);if(!ep)return null;const pd=ep.status==="paid";return <span title="オプション/補償の追加分" style={{fontSize:9,fontWeight:700,padding:"1px 5px",borderRadius:4,marginLeft:3,background:pd?"#dbeafe":"#fef9c3",color:pd?"#1d4ed8":"#a16207"}}>{(ep.kind==="late"?"遅延":"追加")+(pd?"済":"未")}</span>;})()}{String(t._id||"").startsWith("c-")&&<button type="button" title="返却遅延の損害金（営業時間外の返却）をマイページで請求" onClick={e=>{e.stopPropagation();window.spkLateFee&&window.spkLateFee(t.reservationId||t.reservation_id);}} style={{fontSize:9,fontWeight:700,padding:"1px 6px",borderRadius:4,marginLeft:3,border:"1px solid #f59e0b",background:"#fffbeb",color:"#b45309",cursor:"pointer"}}>⏰遅延</button>}
                 </div>
               </div>;
             })}
@@ -18922,7 +18961,7 @@ function OPScreen({reservations,today,shifts,fleet,onFleetChange,onClose,onGoFle
               <td style={cellS}>{t.ota?<OBadge ota={t.ota} rid={t.reservationId}/>:""}</td>
               <td style={{...cellS,fontFamily:"monospace",fontSize:8}} onClick={e=>e.stopPropagation()}>{t.reservationId?<span style={{display:"flex",alignItems:"center",gap:2,flexWrap:"wrap"}}><a href={"license.html?id="+encodeURIComponent(t.reservationId)+_licTokQ(t.reservationId)+"&name="+encodeURIComponent(t.name||"")} target="_blank" style={{color:"#3b82f6",textDecoration:"underline",cursor:"pointer"}}>{t.reservationId}</a><button onClick={e=>{e.stopPropagation();navigator.clipboard.writeText(t.reservationId);const b=e.currentTarget;b.textContent="✓";setTimeout(()=>b.textContent="📋",1000);}} style={{background:"none",border:"none",cursor:"pointer",fontSize:10,padding:0}} title="コピー">📋</button>{(()=>{const _tk=(window._mypageTokenMap||{})[t.reservationId];const _u=_tk?("https://nosh2318.github.io/spk-task/my.html?t="+_tk):"";return _u?<><a href={_u+"&staff=1"} target="_blank" onClick={e=>e.stopPropagation()} title="お客様のマイページを開く（スタッフ代理＝免許アップ・変更を代理登録可）" style={{fontSize:8,fontWeight:800,padding:"1px 5px",borderRadius:4,background:"#0e7a6b",color:"#fff",textDecoration:"none",whiteSpace:"nowrap"}}>🪪マイページ</a><button onClick={e=>{e.stopPropagation();navigator.clipboard.writeText(_u);const b=e.currentTarget;b.textContent="✓";setTimeout(()=>b.textContent="🔗",1000);}} style={{background:"none",border:"none",cursor:"pointer",fontSize:9,padding:0}} title="マイページURLをコピー">🔗</button></>:<span style={{fontSize:7,color:"#cbd5e1"}} title="マイページtoken未取得">—</span>;})()}</span>:""}</td>
               <td style={{...cellS,fontSize:8,color:"#f59e0b"}}>{t.typeChange||""}</td>
-              <td style={{...cellS,textAlign:"center"}}>{t.ota==="J"?(()=>{const done=isJPaidFn?isJPaidFn(t.reservationId):((jalanPay&&jalanPay[t.reservationId]||{}).payStatus==="完了");return <span style={{fontSize:8,fontWeight:700,padding:"1px 4px",borderRadius:3,background:done?"#dcfce7":"#fef2f2",color:done?"#16a34a":"#dc2626"}}>{done?"決済":"未決済"}</span>;})():""}{(()=>{const ep=extraPayFn&&extraPayFn(t.reservationId);if(!ep)return null;const pd=ep.status==="paid";return <span title="オプション/補償の追加分" style={{fontSize:9,fontWeight:700,padding:"1px 5px",borderRadius:4,marginLeft:3,background:pd?"#dbeafe":"#fef9c3",color:pd?"#1d4ed8":"#a16207"}}>{pd?"追加済":"追加未"}</span>;})()}{(()=>{const ap=Math.round(+(t._changed&&t._changed._addPay||0));if(!ap)return null;return <span title={(t._changed&&t._changed._addPayMemo)||"追加現金決済"} style={{display:"block",fontSize:8,fontWeight:800,padding:"1px 4px",borderRadius:3,marginTop:2,background:"#fef9c3",color:"#a16207"}}>💵¥{ap.toLocaleString()}</span>;})()}</td>
+              <td style={{...cellS,textAlign:"center"}}>{t.ota==="J"?(()=>{const done=isJPaidFn?isJPaidFn(t.reservationId):((jalanPay&&jalanPay[t.reservationId]||{}).payStatus==="完了");return <span style={{fontSize:8,fontWeight:700,padding:"1px 4px",borderRadius:3,background:done?"#dcfce7":"#fef2f2",color:done?"#16a34a":"#dc2626"}}>{done?"決済":"未決済"}</span>;})():""}{(()=>{const ep=extraPayFn&&extraPayFn(t.reservationId);if(!ep)return null;const pd=ep.status==="paid";return <span title="オプション/補償の追加分" style={{fontSize:9,fontWeight:700,padding:"1px 5px",borderRadius:4,marginLeft:3,background:pd?"#dbeafe":"#fef9c3",color:pd?"#1d4ed8":"#a16207"}}>{(ep.kind==="late"?"遅延":"追加")+(pd?"済":"未")}</span>;})()}{(()=>{const ap=Math.round(+(t._changed&&t._changed._addPay||0));if(!ap)return null;return <span title={(t._changed&&t._changed._addPayMemo)||"追加現金決済"} style={{display:"block",fontSize:8,fontWeight:800,padding:"1px 4px",borderRadius:3,marginTop:2,background:"#fef9c3",color:"#a16207"}}>💵¥{ap.toLocaleString()}</span>;})()}</td>
               <td style={{...cellS,fontFamily:"monospace",fontSize:9,whiteSpace:"nowrap"}} onClick={e=>e.stopPropagation()}>{t.tel?<a href={"tel:"+String(t.tel).replace(/[-\s()]/g,"")} style={{color:"#2563eb",textDecoration:"underline"}} title="タップで電話">{t.tel}</a>:<span style={{color:"#cbd5e1"}}>-</span>}</td>
             </tr>;
           })}
@@ -22257,7 +22296,7 @@ function PastTasksTable({today,vehicles,isJPaidFn,extraPayFn}){
             <td style={cs}>{t.ota?<OBadge ota={t.ota} rid={rid}/>:""}</td>
             <td style={{...cs,fontFamily:"monospace",fontSize:9}}>{rid?<a href={"license.html?id="+encodeURIComponent(rid)+_licTokQ(rid)+"&name="+encodeURIComponent(t.name||"")} target="_blank" rel="noopener noreferrer" style={{color:"#3b82f6",textDecoration:"underline"}}>{rid}</a>:"-"}</td>
             <td style={{...cs,fontSize:8,color:"#f59e0b"}}>{t.typeChange||""}</td>
-            <td style={{...cs,textAlign:"center"}}>{t.ota==="J"&&rid&&isJPaidFn?(()=>{const d=isJPaidFn(rid);return <span style={{fontSize:8,fontWeight:700,padding:"1px 4px",borderRadius:3,background:d?"#dcfce7":"#fef2f2",color:d?"#16a34a":"#dc2626"}}>{d?"決済":"未決済"}</span>;})():""}{(()=>{const ep=rid&&extraPayFn&&extraPayFn(rid);if(!ep)return null;const pd=ep.status==="paid";return <span style={{fontSize:8,fontWeight:700,padding:"1px 4px",borderRadius:3,marginLeft:3,background:pd?"#dbeafe":"#fef9c3",color:pd?"#1d4ed8":"#a16207"}}>{pd?"追加済":"追加未"}</span>;})()}</td>
+            <td style={{...cs,textAlign:"center"}}>{t.ota==="J"&&rid&&isJPaidFn?(()=>{const d=isJPaidFn(rid);return <span style={{fontSize:8,fontWeight:700,padding:"1px 4px",borderRadius:3,background:d?"#dcfce7":"#fef2f2",color:d?"#16a34a":"#dc2626"}}>{d?"決済":"未決済"}</span>;})():""}{(()=>{const ep=rid&&extraPayFn&&extraPayFn(rid);if(!ep)return null;const pd=ep.status==="paid";return <span style={{fontSize:8,fontWeight:700,padding:"1px 4px",borderRadius:3,marginLeft:3,background:pd?"#dbeafe":"#fef9c3",color:pd?"#1d4ed8":"#a16207"}}>{(ep.kind==="late"?"遅延":"追加")+(pd?"済":"未")}</span>;})()}</td>
             <td style={{...cs,fontFamily:"monospace",fontSize:9}}>{t.tel?<a href={"tel:"+String(t.tel).replace(/[-\s()]/g,"")} style={{color:"#2563eb",textDecoration:"underline"}}>{t.tel}</a>:<span style={{color:"#cbd5e1"}}>-</span>}</td>
           </tr>;})}
         </tbody></table>
@@ -22579,7 +22618,7 @@ function DataTable({data,fleet,vehicles,sheetPlaces,onUpdatePlaces,jalanPay,isJP
           <td style={{...cellR(17),textAlign:"center",fontWeight:700,color:tm.delTime?"#7c3aed":"#cbd5e1"}}>{tm.delTime||"—"}</td>
           <td style={{...cellR(17),textAlign:"center",fontWeight:700,color:tm.colTime?"#7c3aed":"#cbd5e1"}}>{tm.colTime||"—"}</td>
           <td style={{...cellR(17),fontWeight:600,color:"#1e293b"}}>¥{(t.price||0).toLocaleString()}</td>
-          <td style={{...cellR(18),textAlign:"center"}}>{t.ota==="J"?(()=>{const done=isJPaidFn?isJPaidFn(t.id):((jalanPay&&jalanPay[t.id]||{}).payStatus==="完了");return <span style={{fontSize:8,fontWeight:700,padding:"1px 4px",borderRadius:3,background:done?"#dcfce7":"#fef2f2",color:done?"#16a34a":"#dc2626"}}>{done?"済":"未"}</span>;})():"-"}{(()=>{const ep=extraPayFn&&extraPayFn(t.id);if(!ep)return null;const pd=ep.status==="paid";return <span title="オプション/補償の追加分" style={{fontSize:9,fontWeight:700,padding:"1px 5px",borderRadius:4,marginLeft:3,background:pd?"#dbeafe":"#fef9c3",color:pd?"#1d4ed8":"#a16207"}}>{pd?"追加済":"追加未"}</span>;})()}</td>
+          <td style={{...cellR(18),textAlign:"center"}}>{t.ota==="J"?(()=>{const done=isJPaidFn?isJPaidFn(t.id):((jalanPay&&jalanPay[t.id]||{}).payStatus==="完了");return <span style={{fontSize:8,fontWeight:700,padding:"1px 4px",borderRadius:3,background:done?"#dcfce7":"#fef2f2",color:done?"#16a34a":"#dc2626"}}>{done?"済":"未"}</span>;})():"-"}{(()=>{const ep=extraPayFn&&extraPayFn(t.id);if(!ep)return null;const pd=ep.status==="paid";return <span title="オプション/補償の追加分" style={{fontSize:9,fontWeight:700,padding:"1px 5px",borderRadius:4,marginLeft:3,background:pd?"#dbeafe":"#fef9c3",color:pd?"#1d4ed8":"#a16207"}}>{(ep.kind==="late"?"遅延":"追加")+(pd?"済":"未")}</span>;})()}</td>
           <td style={{...cellR(19),textAlign:"center"}}>{licStatus[t.id]?<span style={{fontSize:9}}>✅</span>:<a href={"license.html?id="+encodeURIComponent(t.id)+_licTokQ(t.id)+"&name="+encodeURIComponent(t.name||"")} target="_blank" style={{fontSize:9,textDecoration:"none"}} onClick={e=>e.stopPropagation()}>⬜</a>}</td>
           <td style={{...cellR(20),fontFamily:"monospace",fontSize:8,color:"#64748b"}}>{t.id}</td>
         </tr>;
@@ -24620,9 +24659,10 @@ function App(){
     if(!sb)return;let alive=true;
     const load=async()=>{
       try{
-        const{data}=await sb.from("mypage_extra_payments").select("reservation_id,amount,status,direction").eq("direction","charge").order("created_at",{ascending:true});
+        const{data}=await sb.from("mypage_extra_payments").select("reservation_id,amount,status,direction,kind").eq("direction","charge").order("created_at",{ascending:true});
         if(!alive)return;
-        const m={};(data||[]).forEach(r=>{if(r.reservation_id)m[r.reservation_id]={status:r.status,amount:r.amount};});
+        /* ★2026-12-14 取り消し(cancelled)は出さない・未払いが1つでもあれば未払いを優先（遅延損害金 kind=late を後から足しても支払い済みで隠れない） */
+        const m={};(data||[]).forEach(r=>{if(!r.reservation_id||r.status==="cancelled")return;const c=m[r.reservation_id];if(c&&c.status!=="paid"&&r.status==="paid")return;m[r.reservation_id]={status:r.status,amount:r.amount,kind:r.kind};});
         setExtraPayMap(m);try{localStorage.setItem("spk_extra_pay",JSON.stringify(m));}catch(e){}
       }catch(e){}
     };
@@ -25952,7 +25992,7 @@ function App(){
                                 <SeatLoadBadge plate={(veh&&veh.no)||t.plateNo} type={t.type} size={8}/>
                                 {(isDel||isCOL)&&(()=>{const rid=t.reservationId||t.reservation_id;return <React.Fragment><LineStatusBadge resvNo={rid} size={8}/><React.Fragment><LicenseBadge resvNo={rid} size={8}/><DamageOkBadge resvNo={rid} size={8}/><NudgeBadge resvNo={rid} st="spk"/></React.Fragment></React.Fragment>;})()}
                                 {t.insurance&&<span style={{fontSize:8,fontWeight:700,padding:"1px 4px",borderRadius:3,background:t.insurance==="NOC"?"#fef3c7":"#fef2f2",color:t.insurance==="NOC"?"#92400e":"#dc2626"}}>{t.insurance}</span>}{insOldTag(t)}
-                                <OtaPayBadge ota={t.ota} rid={t.reservationId||t.reservation_id} isJPaidFn={isJPaidFn} size={8}/>{(()=>{const ep=extraPayFn&&extraPayFn(t.reservationId||t.reservation_id);if(!ep)return null;const pd=ep.status==="paid";return <span title="オプション/補償の追加分" style={{fontSize:9,fontWeight:700,padding:"1px 5px",borderRadius:4,marginLeft:3,background:pd?"#dbeafe":"#fef9c3",color:pd?"#1d4ed8":"#a16207"}}>{pd?"追加済":"追加未"}</span>;})()}
+                                <OtaPayBadge ota={t.ota} rid={t.reservationId||t.reservation_id} isJPaidFn={isJPaidFn} size={8}/>{(()=>{const ep=extraPayFn&&extraPayFn(t.reservationId||t.reservation_id);if(!ep)return null;const pd=ep.status==="paid";return <span title="オプション/補償の追加分" style={{fontSize:9,fontWeight:700,padding:"1px 5px",borderRadius:4,marginLeft:3,background:pd?"#dbeafe":"#fef9c3",color:pd?"#1d4ed8":"#a16207"}}>{(ep.kind==="late"?"遅延":"追加")+(pd?"済":"未")}</span>;})()}{String(t._id||"").startsWith("c-")&&<button type="button" title="返却遅延の損害金（営業時間外の返却）をマイページで請求" onClick={e=>{e.stopPropagation();window.spkLateFee&&window.spkLateFee(t.reservationId||t.reservation_id);}} style={{fontSize:9,fontWeight:700,padding:"1px 6px",borderRadius:4,marginLeft:3,border:"1px solid #f59e0b",background:"#fffbeb",color:"#b45309",cursor:"pointer"}}>⏰遅延</button>}
                                 {isPlaceMissing(t)&&<PlaceAlert size={8}/>}
                                 <TaskMoveBadge t={t} size={12}/>
                                 </div>
@@ -26054,7 +26094,7 @@ function App(){
                         </div>}
                         <div style={{display:"flex",alignItems:"center",gap:6,marginTop:3,flexWrap:"wrap"}}>
                           {t.assignee?<span style={{fontSize:isMob?10:9,background:"#ede9fe",color:"#6d28d9",fontWeight:700,padding:"1px 6px",borderRadius:4}}>👤{t.assignee}</span>:(t.type!=="洗車"&&<span style={{fontSize:isMob?9:8,color:"#f59e0b",fontWeight:700}}>担当未定</span>)}<SpotBadge t={t} size={isMob?9:8}/>
-                          <OtaPayBadge ota={t.ota} rid={t.reservationId||t.reservation_id} isJPaidFn={isJPaidFn} size={isMob?9:8}/>{(()=>{const ep=extraPayFn&&extraPayFn(t.reservationId||t.reservation_id);if(!ep)return null;const pd=ep.status==="paid";return <span title="オプション/補償の追加分" style={{fontSize:9,fontWeight:700,padding:"1px 5px",borderRadius:4,marginLeft:3,background:pd?"#dbeafe":"#fef9c3",color:pd?"#1d4ed8":"#a16207"}}>{pd?"追加済":"追加未"}</span>;})()}
+                          <OtaPayBadge ota={t.ota} rid={t.reservationId||t.reservation_id} isJPaidFn={isJPaidFn} size={isMob?9:8}/>{(()=>{const ep=extraPayFn&&extraPayFn(t.reservationId||t.reservation_id);if(!ep)return null;const pd=ep.status==="paid";return <span title="オプション/補償の追加分" style={{fontSize:9,fontWeight:700,padding:"1px 5px",borderRadius:4,marginLeft:3,background:pd?"#dbeafe":"#fef9c3",color:pd?"#1d4ed8":"#a16207"}}>{(ep.kind==="late"?"遅延":"追加")+(pd?"済":"未")}</span>;})()}{String(t._id||"").startsWith("c-")&&<button type="button" title="返却遅延の損害金（営業時間外の返却）をマイページで請求" onClick={e=>{e.stopPropagation();window.spkLateFee&&window.spkLateFee(t.reservationId||t.reservation_id);}} style={{fontSize:9,fontWeight:700,padding:"1px 6px",borderRadius:4,marginLeft:3,border:"1px solid #f59e0b",background:"#fffbeb",color:"#b45309",cursor:"pointer"}}>⏰遅延</button>}
                         </div>
                       </div>;
                     })}
@@ -27060,7 +27100,7 @@ function VehicleRankingTab({vehicles,data,fleet,store}){
     </details>
   </div>;
 }
-const APP_VERSION="v4.7.781";
+const APP_VERSION="v4.7.782";
 // ★ 2026-05-11: APP起動時にDBへ現在バージョンを記録（GAS監視→Slack通知用）
 setTimeout(async function(){
   try{
