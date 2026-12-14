@@ -65,7 +65,13 @@ window.PLANVS=(function(){
     if(S.T["売上原価"]||MONTHS.some(m=>A(m)["売上原価"]))h+=block("【売上原価】",m=>T("売上原価",m),m=>A(m)["売上原価"]||0,"cost",{b:1,share:1});
     h+=block("【売上総利益】",m=>(T("売上高",m)||0)-(T("売上原価",m)||0),m=>A(m)["粗利"]||0,"profit",{b:1,share:1});
     h+=sec("販売費及び一般管理費");
-    ci.forEach(a=>{h+=block(a,m=>T(a,m),m=>A(m)[a]||0,"cost",{share:1});});
+    ci.forEach(a=>{h+=block(a,m=>T(a,m),m=>A(m)[a]||0,"cost",{share:1});
+      if(a==="給与手当"){   // 代表 2026-12-15「給与はアルバイトと固定を分解」
+        h+=block("アルバイト",m=>T("給与手当/アルバイト",m),m=>A(m)["給与手当/アルバイト"]||0,"cost",{sub:1});
+        h+=block("固定給（社員）",m=>T("給与手当/社員",m),m=>A(m)["給与手当/社員"]||0,"cost",{sub:1});
+        const oth=m=>(A(m)["給与手当"]||0)-(A(m)["給与手当/アルバイト"]||0)-(A(m)["給与手当/社員"]||0);
+        if(MONTHS.some(m=>oth(m)!==0))h+=block("その他（本部・会計の給与手当）",()=>null,oth,"cost",{sub:1,note:"計画に無い分"});
+      }});
     h+=block("【販売費及び一般管理費合計】",sgaT,m=>A(m)["販管費合計"]||0,"cost",{b:1,share:1});
     h+=block("【営業利益】",m=>(T("売上高",m)||0)-costT(m),m=>A(m)["営業利益"]||0,"profit",{b:1,share:1});
     h+=sec("今年度の指標");
