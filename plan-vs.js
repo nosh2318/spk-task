@@ -59,7 +59,7 @@ window.PLANVS=(function(){
     const tc=ms.reduce((s,x)=>s+calcT(x),0), ac=sumA(x=>actual(x)[a],ms);
     const isProfit=a==="粗利"||a==="営業利益";
     const cell=(tv,av)=>{const d=av-tv;const over=isProfit?d<0:d>0;const cls=d===0?'':(over?'pv-ng':'pv-ok');
-      const rt=tv?av/tv:null;
+      const rt=tv>0?av/tv:null;   // 目標がマイナス（赤字計画）の月は率を出さない
       return '<td>'+yen(tv)+'</td><td><b>'+yen(av)+'</b></td><td class="'+cls+'">'+(d>=0?'+':'')+yen(d)+(over&&!isProfit?' ⚠️':'')+'</td><td class="'+cls+'">'+pct(rt)+'</td>';};
     return '<tr'+(bold?' class="pv-b"':'')+'><td class="pv-n">'+esc(a)+'</td>'+cell(ta,aa)+cell(tc,ac)+'</tr>';
   }
