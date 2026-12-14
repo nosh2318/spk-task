@@ -33,7 +33,7 @@ window.PLANVS=(function(){
     const cls=(t,a)=>t==null||a==null||a===t?'':(bad(t,a)?'pv-ng':'pv-ok');
     let h='<tr class="pv-p'+(o.b?' pv-b':'')+'"><td class="pv-n'+(o.sub?' pv-sub':'')+'" rowspan="3">'+esc(name)+(o.note?'<div class="pv-note">'+esc(o.note)+'</div>':'')+'</td><td class="pv-k">計画</td>'+ts.map(v=>'<td>'+n0(v)+'</td>').join('')+'<td>'+n0(tY)+'</td><td>'+(o.share&&sY&&tY!=null?pct(tY/sY):'')+'</td></tr>';
     h+='<tr class="pv-a'+(o.b?' pv-b':'')+'"><td class="pv-k">実績</td>'+as.map((v,i)=>'<td class="'+(MONTHS[i]>now?'pv-fut':'')+'">'+n0(v)+'</td>').join('')+'<td>'+n0(aY)+'</td><td>'+(tY>0?pct(aY/tY):'')+'</td></tr>';
-    h+='<tr class="pv-d"><td class="pv-k">差異</td>'+as.map((v,i)=>{const t=ts[i];if(t==null)return '<td>—</td>';return '<td class="'+cls(t,v)+'">'+(v-t>0?'+':'')+n0(v-t)+(kind==="cost"&&bad(t,v)?' ⚠️':'')+'</td>';}).join('')+'<td class="'+cls(tY,aY)+'">'+(tY==null?'—':(aY-tY>0?'+':'')+n0(aY-tY))+'</td><td></td></tr>';
+    h+='<tr class="pv-d"><td class="pv-k">差異</td>'+as.map((v,i)=>{const t=ts[i];if(t==null||MONTHS[i]>now)return '<td>—</td>';return '<td class="'+cls(t,v)+'">'+(v-t>0?'+':'')+n0(v-t)+(kind==="cost"&&bad(t,v)?' ⚠️':'')+'</td>';}).join('')+(()=>{let tt=0,aa=0,any=false;MONTHS.forEach((m,i)=>{if(m<=now&&ts[i]!=null){tt+=ts[i];aa+=as[i]||0;any=true;}});return '<td class="'+(any?cls(tt,aa):'')+'">'+(any?(aa-tt>0?'+':'')+n0(aa-tt):'—')+'</td><td class="pv-note">今月までの差異</td>';})()+'</tr>';
     return h;
   }
   function rateRow(name,tf,af,note){
@@ -73,7 +73,7 @@ window.PLANVS=(function(){
     h+=rateRow("稼働率",()=>0.5,util,"計画50%（全店・全月）");
     h+='</table></div>';
     h+='<div class="fn-note">計画＝来期事業計画（2026/11〜2027/10）の店の数字を、PLと同じ税込に直したもの（給与・法定福利費・保険料・租税公課はそのまま、他は×1.1）。実績＝📒PLタブと同じ計算（売上は返却月の予約＋予約外、支出は出納帳・カード・車両マスタ・手入力）。'+
-      '差異＝実績−計画。支出は計画を超えると赤（⚠️）、売上・利益は計画に届かないと赤。右端は、計画の行が構成比（年間の売上高に対する割合）、実績の行が達成率（年間の計画に対する実績）。今月より先の実績（薄い字）は、今入っている予約の分。更新：'+esc(S.gen||'')+'</div>';
+      '差異＝実績−計画（今月まで。合計の差異も今月までの合計）。支出は計画を超えると赤（⚠️）、売上・利益は計画に届かないと赤。右端は、計画の行が構成比（年間の売上高に対する割合）、実績の行が達成率（年間の計画に対する実績）。今月より先の実績（薄い字）は、今入っている予約の分。更新：'+esc(S.gen||'')+'</div>';
     $("finPV").innerHTML=h;
   }
   async function show(){
