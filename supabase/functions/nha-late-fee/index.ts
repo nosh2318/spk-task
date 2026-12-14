@@ -76,7 +76,7 @@ Deno.serve(async (req) => {
   // ===== cron：未払いの一覧と催促 =====
   if (action === "daily") {
     if (!byCron) return json({ error: "forbidden" }, 403, origin);
-    const rows = await sbGet(`mypage_extra_payments?store=eq.nha&kind=eq.late&direction=eq.charge&status=eq.unpaid&square_url=not.is.null&select=id,reservation_id,kind,detail,amount,created_at,square_url&order=created_at.asc&limit=200`);
+    const rows = await sbGet(`mypage_extra_payments?store=eq.nha&direction=eq.charge&status=eq.unpaid&square_url=not.is.null&select=id,reservation_id,kind,detail,amount,created_at,square_url&order=created_at.asc&limit=200`);
     if (!rows.length) return json({ ok: true, unpaid: 0 }, 200, origin);
     const now = Date.now(); let reminded = 0; const lines: string[] = [];
     for (const r of rows) {
@@ -87,7 +87,7 @@ Deno.serve(async (req) => {
         const tk = rv[0]?.mypage_token; if (tk && await notifyCustomer(String(r.reservation_id), custMsg(Number(r.amount), String(r.detail || ""), `https://nosh2318.github.io/naha-project/my-nha.html?t=${tk}`, true))) reminded++;
       }
     }
-    const text = `【那覇｜お金／未払い・入金】返却遅延の違約金 未払い ${rows.length}件（支払われるまで毎朝お知らせします）\n${lines.join("\n")}\n→ 返却遅延の違約金はお客様に3日おきに自動で催促しています。現金などで受け取った・取り消す場合は、タスクの「⏰遅延」から取り消してください。`;
+    const text = `【那覇｜お金／未払い・入金】マイページの追加請求 未払い ${rows.length}件（支払われるまで毎朝お知らせします）\n${lines.join("\n")}\n→ 返却遅延の違約金はお客様に3日おきに自動で催促しています。現金などで受け取った・取り消す場合は、タスクの「⏰遅延」から取り消してください。`;
     if (!p.dry) await slack(text);
     return json({ ok: true, unpaid: rows.length, reminded, text: p.dry ? text : undefined }, 200, origin);
   }
