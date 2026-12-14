@@ -63,11 +63,33 @@ window.PLANVS=(function(){
       return '<td>'+yen(tv)+'</td><td><b>'+yen(av)+'</b></td><td class="'+cls+'">'+(d>=0?'+':'')+yen(d)+(over&&!isProfit?' ⚠️':'')+'</td><td class="'+cls+'">'+pct(rt)+'</td>';};
     return '<tr'+(bold?' class="pv-b"':'')+'><td class="pv-n">'+esc(a)+'</td>'+cell(ta,aa)+cell(tc,ac)+'</tr>';
   }
+  // 年間サマリ（2026-12-15 代表「年間サマリを追加」）：主な科目を12か月＋年間で。今月より先の実績は入っている予約まで
+  function yearSummary(now){
+    const ci=costItems();
+    const costT=x=>ci.reduce((s,i)=>s+(T(i,x)||0),0);
+    const items=[
+      {n:"売上高（税込）",t:m=>T("売上高",m),a:m=>actual(m)["売上高"]||0},
+      {n:"補償・オプション",t:SALES[2].t,a:m=>kp(m).opt||0},
+      {n:"公式サイトの売上",t:SALES[3].t,a:m=>kp(m).off_r||0},
+      {n:"支出合計",t:costT,a:m=>actual(m)._cost||0,cost:1},
+      {n:"営業利益",t:m=>(T("売上高",m)||0)-costT(m),a:m=>actual(m)["営業利益"]||0,b:1}];
+    let h='<h3 class="pv-h">年間サマリ（2026年11月〜2027年10月）</h3><div class="fn-scroll"><table class="pv pv-y"><tr><th class="pv-n">科目</th><th></th>'+MONTHS.map(m=>'<th'+(m===now?' class="pv-now"':'')+'>'+ml(m)+(m>now?'<div class="pv-note">予約分</div>':'')+'</th>').join('')+'<th>年間</th><th>年間の進捗</th></tr>';
+    items.forEach(it=>{
+      const ts=MONTHS.map(it.t),as=MONTHS.map(it.a);
+      const tY=ts.every(v=>v==null)?null:ts.reduce((s,v)=>s+(v||0),0), aY=as.reduce((s,v)=>s+(v||0),0);
+      const prog=(tY&&tY>0)?aY/tY:null;
+      const dcls=(t,a)=>{if(t==null)return '';const d=a-t;const bad=it.cost?d>0:d<0;return d===0?'':(bad?'pv-ng':'pv-ok');};
+      h+='<tr class="pv-yt'+(it.b?' pv-b':'')+'"><td class="pv-n" rowspan="3">'+esc(it.n)+'</td><td class="pv-k">目標</td>'+ts.map(v=>'<td>'+yen(v)+'</td>').join('')+'<td>'+yen(tY)+'</td><td rowspan="3" class="'+(prog==null?'':'pv-big')+'">'+pct(prog)+'<div class="pv-note">年間目標に対する実績</div></td></tr>';
+      h+='<tr><td class="pv-k">実績</td>'+as.map((v,i)=>'<td><b>'+yen(v)+'</b></td>').join('')+'<td><b>'+yen(aY)+'</b></td></tr>';
+      h+='<tr class="pv-yd"><td class="pv-k">差異</td>'+as.map((v,i)=>{const t=ts[i];return '<td class="'+dcls(t,v)+'">'+(t==null?'—':(v-t>=0?'+':'')+yen(v-t))+'</td>';}).join('')+'<td class="'+dcls(tY,aY)+'">'+(tY==null?'—':(aY-tY>=0?'+':'')+yen(aY-tY))+'</td></tr>';
+    });
+    return h+'</table></div>';
+  }
   function render(){
     const now=ymNow();
     const m=sel, ms=range(m), part=m>=now;
     const head='<tr><th rowspan="2" class="pv-n">科目</th><th colspan="4">'+ml(m)+(part?'（途中・入っている予約まで）':'')+'</th><th colspan="4">累計（11月〜'+ml(m)+'）</th></tr><tr>'+['目標','実績','差異','達成率','目標','実績','差異','達成率'].map(x=>'<th>'+x+'</th>').join('')+'</tr>';
-    let h='<div class="pv-months">'+MONTHS.map(x=>'<button class="pv-m'+(x===m?' on':'')+(x===now?' now':'')+'" data-m="'+x+'">'+ml(x)+'</button>').join('')+'</div>';
+    let h=yearSummary(now)+'<h3 class="pv-h">月ごとの目標と実績</h3><div class="pv-months">'+MONTHS.map(x=>'<button class="pv-m'+(x===m?' on':'')+(x===now?' now':'')+'" data-m="'+x+'">'+ml(x)+'</button>').join('')+'</div>';
     // 足が出ている科目（選んだ月）
     const over=costItems().filter(a=>{const t=T(a,m)||0,v=actual(m)[a]||0;return v>t;}).map(a=>a+' '+yen((actual(m)[a]||0)-(T(a,m)||0)));
     h+='<div class="pv-alert'+(over.length?'':' ok')+'">'+(over.length?'⚠️ '+ml(m)+'に目標を超えている支出：'+over.map(esc).join('／'):'✅ '+ml(m)+'は、どの支出も目標の範囲内です')+'</div>';
