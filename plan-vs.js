@@ -60,7 +60,7 @@ window.PLANVS=(function(){
     h+=block("補償・オプション",m=>T("#補償オプション",m),m=>{const k=kp(m);return k.opt==null?null:k.opt-(k.ins_up||0)-(k.dlv_up||0);},"sales",{sub:1,note:"値上げ分・デリバリー料の改定分を除いた額"});
     h+=block("補償料金の改定による増収",m=>T("#補償改定",m),m=>kp(m).ins_up,"sales",{sub:1,note:"実績＝12/12以降に入った予約の日数×値上げ幅（免責+550円・安心ワイドパック"+(STORE==="nha"?"+850円":"+350円")+"）"});
     h+=block(STORE==="nha"?"デリバリー料の改定による増収":"デリバリー料の新設による増収",m=>T("#デリバリー改定",m),m=>kp(m).dlv_up,"sales",{sub:1,note:STORE==="nha"?"実績＝12/12以降の公式予約のお届け・回収 各+500円":"実績＝12/14以降に入った予約 1予約+1,000円"});
-    h+=block("公式予約の獲得増",m=>T("#公式獲得",m),m=>{const p=offPrev(m);return p==null?null:(kp(m).off_r||0)-p;},"sales",{sub:1,note:"実績＝公式サイトの売上−前年同月の公式売上（2027年2月から）"});
+    h+=block("公式予約の獲得増",m=>T("#公式獲得",m),m=>{const p=offPrev(m);return p==null||m>ymNow()?null:(kp(m).off_r||0)-p;},"sales",{sub:1,note:"実績＝公式サイトの売上−前年同月の公式売上（2027年2月から）"});
     h+=block("【売上高合計】",m=>T("売上高",m),m=>A(m)["売上高"]||0,"sales",{b:1,share:1,note:"予約＋予約外"});
     if(S.T["売上原価"]||MONTHS.some(m=>A(m)["売上原価"]))h+=block("【売上原価】",m=>T("売上原価",m),m=>A(m)["売上原価"]||0,"cost",{b:1,share:1});
     h+=block("【売上総利益】",m=>(T("売上高",m)||0)-(T("売上原価",m)||0),m=>A(m)["粗利"]||0,"profit",{b:1,share:1});
