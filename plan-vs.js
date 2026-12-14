@@ -65,7 +65,17 @@ window.PLANVS=(function(){
     if(S.T["売上原価"]||MONTHS.some(m=>A(m)["売上原価"]))h+=block("【売上原価】",m=>T("売上原価",m),m=>A(m)["売上原価"]||0,"cost",{b:1,share:1});
     h+=block("【売上総利益】",m=>(T("売上高",m)||0)-(T("売上原価",m)||0),m=>A(m)["粗利"]||0,"profit",{b:1,share:1});
     h+=sec("販売費及び一般管理費");
-    ci.forEach(a=>{h+=block(a,m=>T(a,m),m=>A(m)[a]||0,"cost",{share:1});
+    const MNT=["整備費用","点検","車検"];   // 代表 2026-12-15「整備費用も 修理 点検 車検 に分解」（全店共通）
+    const sumT=(ks,m)=>{let v=0,any=false;ks.forEach(k=>{const x=T(k,m);if(x!=null){v+=x;any=true;}});return any?v:null;};
+    ci.forEach(a=>{
+      if(a==="点検"||a==="車検")return;
+      if(a==="整備費用"){
+        h+=block("整備費用",m=>sumT(MNT,m),m=>MNT.reduce((v,k)=>v+(A(m)[k]||0),0),"cost",{share:1,note:"修理＋点検＋車検"});
+        h+=block("修理",m=>T("整備費用",m),m=>A(m)["整備費用"]||0,"cost",{sub:1});
+        h+=block("点検",m=>T("点検",m),m=>A(m)["点検"]||0,"cost",{sub:1});
+        h+=block("車検",m=>T("車検",m),m=>A(m)["車検"]||0,"cost",{sub:1});
+        return;}
+      h+=block(a,m=>T(a,m),m=>A(m)[a]||0,"cost",{share:1});
       if(a==="給与手当"){   // 代表 2026-12-15「給与はアルバイトと固定を分解」
         h+=block("アルバイト",m=>T("給与手当/アルバイト",m),m=>A(m)["給与手当/アルバイト"]||0,"cost",{sub:1});
         h+=block("固定給（社員）",m=>T("給与手当/社員",m),m=>A(m)["給与手当/社員"]||0,"cost",{sub:1});
