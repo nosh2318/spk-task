@@ -227,13 +227,16 @@ var yen=function(n){return '¥'+Math.round(+n||0).toLocaleString();};
 function ymNow(){var d=new Date(Date.now()+9*3600e3);return d.getUTCFullYear()+'-'+String(d.getUTCMonth()+1).padStart(2,'0');}
 function rpc(url,anon,fn){return fetch(url+'/rest/v1/rpc/'+fn,{method:'POST',headers:{apikey:anon,Authorization:'Bearer '+anon,'Content-Type':'application/json'},body:'{}'}).then(function(r){if(!r.ok)throw new Error(r.status);return r.json();});}
 // 目標は各店の店舗KPI画面（*-mtg-2026h2.html）の定数が正本。ここでは写さず、その画面のソースから毎回読む。
-function targetsOf(page){
- return fetch(page,{cache:'no-store'}).then(function(r){return r.text();}).then(function(t){
+// ★2026-12-14 代表「サマリの目標金額は来期事業計画PLと連動で・税込」：plan-targets.json（計画の売上高・税込）にある月はそれを目標にする。無い月・高松は従来どおり店舗KPI画面の定数。
+var PLAN_T=null;function planT(){if(!PLAN_T)PLAN_T=fetch('plan-targets.json',{cache:'no-store'}).then(function(r){return r.ok?r.json():{};}).catch(function(){return {};});return PLAN_T;}
+function targetsOf(page,k){
+ return Promise.all([fetch(page,{cache:'no-store'}).then(function(r){return r.text();}),planT()]).then(function(z){var t=z[0],P=((z[1]||{}).rev||{})[k]||null;
   function num(k){var m=t.match(new RegExp('\\b'+k+'\\s*=\\s*(\\d+)'));return m?+m[1]:0;}
   function str(k){var m=t.match(new RegExp('\\b'+k+'\\s*=\\s*"([0-9-]+)"'));return m?m[1]:'9999-99';}
   var T={rev:num('T_REV'),revOct:num('T_REV_OCT'),from:str('T_FROM'),cnt:num('T_CNT'),cntFrom:str('T_CNT_FROM'),revNew:num('T_REV_NEW'),revNewFrom:str('T_REV_NEW_FROM')};
   // 店舗KPI画面の revT(m)／hasT(m) と同じ式（2026-10 だけ T_REV_OCT、T_REV_NEW_FROM 以降は T_REV_NEW）
   T.revT=function(m){return m<T.from?0:(m==='2026-10'?T.revOct:(T.revNewFrom&&m>=T.revNewFrom?T.revNew:T.rev));};
+  if(P){var base=T.revT;T.revT=function(m){return P[m]!=null?P[m]:base(m);};}
   T.cntT=function(m){return (T.cnt&&m>=T.cntFrom)?T.cnt:0;};
   return T;
  });
@@ -294,7 +297,7 @@ function landPaint(){
  document.querySelectorAll('#m3 [data-land]').forEach(function(el){var a=el.getAttribute('data-land').split('|'),g=LAND[a[0]],d=g&&g.mon&&g.mon[a[1]],q='"'+a[0]+'|'+a[1]+'"';
   var pe=document.querySelector('#m3 [data-landp='+q+']'),re=document.querySelector('#m3 [data-landr='+q+']');
   if(!d){if(g&&g.ready)el.innerHTML='<span class="muted">—</span>';return;}
-  var T=LAND_T[a[0]],t=d.t||(T?T.revT(a[1]):0);
+  var T=LAND_T[a[0]],t=(T?T.revT(a[1]):0)||d.t;
   el.innerHTML=yen(d.L)+(g.ready?'':' <span class="muted" style="font-size:11px;font-weight:400">計算中…</span>');
   if(pe)pe.innerHTML=t?'<b style="color:'+(d.L>=t?'#15803d':'#c0392b')+'">'+pct(d.L,t)+'</b>':'';
   var lo=d.lo!=null?d.lo:(g.cur===a[1]&&g.fx?g.lo:null),hi=d.hi!=null?d.hi:g.hi;if(re)re.innerHTML=(lo!=null)?'<span style="font-size:11px;line-height:1.3;display:inline-block">'+yen(lo)+'<br>〜'+yen(hi)+'</span>':'';
@@ -326,7 +329,7 @@ function home(){
   '<div class="sec-h" style="margin-top:18px">3店合計（年間）</div><div class="card" id="tot"><div class="muted">読み込み中…</div></div>'+
   '<div class="muted" style="margin-top:8px" id="src"></div>';
  Promise.all(ST.map(function(s){
-  return Promise.all([rpc(s[2],s[3],s[4]),targetsOf(s[5])]).then(function(x){return {s:s,o:(x[0]&&x[0].data)||{},gen:x[0]&&x[0].generated,T:x[1]};},function(e){return {s:s,err:e.message};});
+  return Promise.all([rpc(s[2],s[3],s[4]),targetsOf(s[5],s[0])]).then(function(x){return {s:s,o:(x[0]&&x[0].data)||{},gen:x[0]&&x[0].generated,T:x[1]};},function(e){return {s:s,err:e.message};});
  })).then(function(R){
   function cell(v){return '<td>'+v+'</td>';}
   function head(){return '<tr><th></th>'+R.map(function(r){return '<th>'+r.s[1]+'</th>';}).join('')+'</tr>';}
@@ -389,7 +392,7 @@ function ytrPage(){
  var el=document.getElementById('ytrp'),ym=ymNow();
  el.innerHTML='<div class="muted" style="margin-bottom:8px">売上・目標・着地見込みは万円。売上＝返却月（予約＋予約外）／件数＝返却月の予約数／稼働率＝貸出日数÷稼働可能日数（サマリと同じ）。薄い字の月＝今日時点で入っている予約の分。赤い列＝今月。</div><div id="ytr"><div class="card"><div class="muted">読み込み中…</div></div></div><div class="muted" style="margin-top:8px" id="ytrSrc"></div>';
  Promise.all(HQ_ST.map(function(s){
-  return Promise.all([rpc(s[2],s[3],s[4]),targetsOf(s[5])]).then(function(x){return {s:s,o:(x[0]&&x[0].data)||{},gen:x[0]&&x[0].generated,T:x[1]};},function(e){return {s:s,err:e.message};});
+  return Promise.all([rpc(s[2],s[3],s[4]),targetsOf(s[5],s[0])]).then(function(x){return {s:s,o:(x[0]&&x[0].data)||{},gen:x[0]&&x[0].generated,T:x[1]};},function(e){return {s:s,err:e.message};});
  })).then(function(R){
   YT={R:R,ym:ym};ytrPaint();
   LAND_T={};R.forEach(function(r){if(!r.err)LAND_T[r.s[0]]=r.T;});landLoad(HQ_ST);
