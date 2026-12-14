@@ -643,5 +643,7 @@ window.FIN=(function(){
       $("plsReload").onclick=showPLS;
     }catch(e){body.innerHTML='<div class="fn-empty">読み込めませんでした：'+esc(e.message||e)+'</div>';}
   }
-  return {showPLS,showFleet,showSpend,showPL,showVPL,showCPL,showUPC,summary};
+  // 計画対比（plan-vs.js）用：PLと同じ計算の月別実績（2026-12-15 代表「目標と実績が並び実績はリアルタイム」）
+  async function plActual(){const D=await loadPL();return {gen:D.gen,sales:D.sales,month:ym=>plMonth(D,ym).o};}
+  return {showPLS,showFleet,showSpend,showPL,showVPL,showCPL,showUPC,summary,plActual,PLROWS:PL};
 })();
