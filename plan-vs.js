@@ -91,6 +91,8 @@ window.PLANVS=(function(){
       h+=block(r.n,m=>r.v[MONTHS.indexOf(m)],actOf(r.n),kindOf(r.n),{sub:r.sub,b,share:!r.sub});
     });
     h+=sec("今年度の指標");
+    // 代表 12/15「現場指標となる税込売上を追加」：計画＝売上高合計（税抜）×1.1、実績＝予約システムと同じ税込の売上（予約＋予約外）
+    {const sr=rows.find(r=>r.n==="【売上高合計】");if(sr)h+=block("売上（税込）",m=>{const v=sr.v[MONTHS.indexOf(m)];return v==null?null:Math.round(v*1.1);},m=>S.act.month(m)["売上高"]||0,"sales",{b:1,note:"現場の指標。予約システムと同じ税込の金額（計画は売上高合計×1.1）"});}
     h+=cntRow("件数",m=>kp(m).n);
     h+=block("公式サイトの売上",()=>null,m=>kp(m).off_r,"sales",{});
     h+=rateRow("補償の加入率（免責以上）",()=>null,m=>{const k=kp(m);return k.n?k.ins/k.n:null;});
