@@ -33,7 +33,7 @@ window.PLANVS=(function(){
   function block(name,tf,af,kind,o){
     o=o||{};const now=ymNow();
     const ts=MONTHS.map(tf), as=MONTHS.map(af);
-    const tY=ts.every(v=>v==null)?null:ts.reduce((s,v)=>s+(v||0),0), aY=as.reduce((s,v)=>s+(v||0),0);
+    const tY=ts.every(v=>v==null)?null:ts.reduce((s,v)=>s+(v||0),0), aY=as.every(v=>v==null)?null:as.reduce((s,v)=>s+(v||0),0);
     const sY=MONTHS.reduce((s,m)=>s+(T("売上高",m)||0),0);
     const bad=(t,a)=>{if(t==null||a==null)return false;const d=a-t;return kind==="cost"?d>0:d<0;};
     const cls=(t,a)=>t==null||a==null||a===t?'':(bad(t,a)?'pv-ng':'pv-ok');
@@ -53,52 +53,51 @@ window.PLANVS=(function(){
   }
   const sec=t=>'<tr class="pv-sec"><td colspan="16">'+esc(t)+'</td></tr>';
 
+  // 代表 12/15「各店この数字をそのまま使え・科目も全て」：行と計画の数字は事業計画書PDF（plan-rows.js）そのもの。実績は📒PLの科目を計画の科目に当てはめる
+  function actOf(name){
+    const g=k=>m=>A(m)[k]||0, sum=(...ks)=>m=>ks.reduce((t,k)=>t+(A(m)[k]||0),0);
+    const map={
+      "レンタカー売上":g("売上高"),"【売上高合計】":g("売上高"),
+      "基本料金":m=>kp(m).base,"補償・オプション":m=>{const k=kp(m);return k.opt==null?null:k.opt-(k.ins_up||0)-(k.dlv_up||0);},
+      "補償料金の改定による増収（1月〜）":m=>kp(m).ins_up,"デリバリー料の改定による増収（1月〜）":m=>kp(m).dlv_up,
+      "公式予約の獲得増（新サイト）":m=>{const p=offPrev(m);return p==null||m>ymNow()?null:(kp(m).off_r||0)-p;},
+      "車両賃借料（協力会社の車）":g("売上原価"),"【売上原価】":g("売上原価"),"【売上総利益】":g("粗利"),
+      "給料賃金":g("給与手当"),"アルバイト":g("給与手当/アルバイト"),"社員":g("給与手当/社員"),"法定福利費":g("法定福利費"),
+      "広告宣伝費":sum("広告宣伝費","広告運用"),"広告":g("広告宣伝費"),"広告運用の手数料":g("広告運用"),
+      "旅費交通費":g("旅費交通費"),"水道光熱費":g("水道光熱費"),
+      "車両費":STORE==="spk"?sum("燃料費","車検","点検","整備費用","外注費"):sum("燃料費","車検","点検","整備費用"),
+      "燃料":g("燃料費"),"車検":g("車検"),"点検":g("点検"),"修理":g("整備費用"),"洗車・清掃":g("外注費"),
+      "地代家賃":sum("地代家賃","駐車場代"),"事務所・駐車場（月極）":g("地代家賃"),"駐車場（都度）":g("駐車場代"),
+      "保険料":g("保険料"),"租税公課":g("租税公課"),"支払手数料":g("支払手数料"),"予約サイト・決済の手数料":g("支払手数料"),
+      "消耗品費":g("消耗品費"),"雑費":g("雑費"),"賃借料":g("リース料"),
+      "【販売費及び一般管理費合計】":g("販管費合計"),"【営業利益】":g("営業利益")};
+    return map[name]||(()=>null);
+  }
+  // PLの科目で、計画の科目に当てはまらないもの（計画にない支出）
+  const USED=new Set(["売上高","売上原価","給与手当","法定福利費","広告宣伝費","広告運用","旅費交通費","水道光熱費","燃料費","車検","点検","整備費用","地代家賃","駐車場代","保険料","租税公課","支払手数料","消耗品費","雑費","リース料"].concat(STORE==="spk"?["外注費"]:[]));
   function render(){
-    const now=ymNow(), ci=costItems();
-    const sgaT=m=>ci.reduce((s,i)=>s+(T(i,m)||0),0);
-    const costT=m=>(T("売上原価",m)||0)+sgaT(m);
-    const over=["売上原価"].concat(ci).filter(a=>T(a,now)!=null&&(A(now)[a]||0)>(T(a,now)||0)).map(a=>a+' +'+n0((A(now)[a]||0)-(T(a,now)||0))+'円');
+    const now=ymNow(), rows=(window.PLAN_ROWS||{})[STORE]||[];
+    const kindOf=n=>/売上|利益|基本料金|補償|デリバリー|公式/.test(n)&&!/原価/.test(n)?(/利益/.test(n)?"profit":"sales"):"cost";
+    const extra=FIN.PLROWS.filter(([a,k])=>k!=="calc"&&!USED.has(a)).map(([a])=>a).filter(a=>MONTHS.some(m=>(A(m)[a]||0)!==0));
+    const over=rows.filter(r=>kindOf(r.n)==="cost"&&!/【/.test(r.n)).map(r=>{const i=MONTHS.indexOf(now),t=r.v[i],a=actOf(r.n)(now);return t!=null&&a!=null&&a>t?r.n+' +'+n0(a-t)+'円':null;}).filter(Boolean)
+      .concat(extra.filter(a=>(A(now)[a]||0)>0).map(a=>a+'（計画にない）'+' +'+n0(A(now)[a])+'円'));
     let h='<div class="pv-title"><b>損益計算書（月次推移）</b>　2026/11〜2027/10　'+(STORE==="nha"?"那覇店":"札幌店")+'　（税抜）（単位：円）</div>';
     h+='<div class="pv-alert'+(over.length?'':' ok')+'">'+(over.length?'⚠️ 今月（'+(+now.slice(5))+'月）計画を超えている支出：'+over.map(esc).join('／'):'✅ 今月（'+(+now.slice(5))+'月）は、どの支出も計画の範囲内です')+'</div>';
     h+='<div class="fn-scroll"><table class="pv"><tr><th class="pv-n">科目</th><th></th>'+MONTHS.map(m=>'<th'+(m===now?' class="pv-now"':'')+'>'+(+m.slice(5))+'月</th>').join('')+'<th>合計</th><th>構成比／達成率</th></tr>';
-    h+=sec("売上");
-    h+=block("基本料金",m=>T("#基本料金",m),m=>kp(m).base,"sales",{sub:1});
-    h+=block("補償・オプション",m=>T("#補償オプション",m),m=>{const k=kp(m);return k.opt==null?null:k.opt-(k.ins_up||0)-(k.dlv_up||0);},"sales",{sub:1,note:"値上げ分・デリバリー料の改定分を除いた額"});
-    h+=block("補償料金の改定による増収",m=>T("#補償改定",m),m=>kp(m).ins_up,"sales",{sub:1,note:"実績＝12/12以降に入った予約の日数×値上げ幅（免責+550円・安心ワイドパック"+(STORE==="nha"?"+850円":"+350円")+"）"});
-    h+=block(STORE==="nha"?"デリバリー料の改定による増収":"デリバリー料の新設による増収",m=>T("#デリバリー改定",m),m=>kp(m).dlv_up,"sales",{sub:1,note:STORE==="nha"?"実績＝12/12以降の公式予約のお届け・回収 各+500円":"実績＝12/14以降に入った予約 1予約+1,000円"});
-    h+=block("公式予約の獲得増",m=>T("#公式獲得",m),m=>{const p=offPrev(m);return p==null||m>ymNow()?null:(kp(m).off_r||0)-p;},"sales",{sub:1,note:"実績＝公式サイトの売上−前年同月の公式売上（2027年2月から）"});
-    h+=block("【売上高合計】",m=>T("売上高",m),m=>A(m)["売上高"]||0,"sales",{b:1,share:1,note:"予約＋予約外"});
-    if(S.T["売上原価"]||MONTHS.some(m=>A(m)["売上原価"]))h+=block("【売上原価】",m=>T("売上原価",m),m=>A(m)["売上原価"]||0,"cost",{b:1,share:1});
-    h+=block("【売上総利益】",m=>(T("売上高",m)||0)-(T("売上原価",m)||0),m=>A(m)["粗利"]||0,"profit",{b:1,share:1});
-    h+=sec("販売費及び一般管理費");
-    const MNT=["整備費用","点検","車検"];   // 代表 2026-12-15「整備費用も 修理 点検 車検 に分解」（全店共通）
-    const sumT=(ks,m)=>{let v=0,any=false;ks.forEach(k=>{const x=T(k,m);if(x!=null){v+=x;any=true;}});return any?v:null;};
-    ci.forEach(a=>{
-      if(a==="点検"||a==="車検")return;
-      if(a==="整備費用"){
-        h+=block("整備費用",m=>sumT(MNT,m),m=>MNT.reduce((v,k)=>v+(A(m)[k]||0),0),"cost",{share:1,note:"修理＋点検＋車検"});
-        h+=block("修理",m=>T("整備費用",m),m=>A(m)["整備費用"]||0,"cost",{sub:1});
-        h+=block("点検",m=>T("点検",m),m=>A(m)["点検"]||0,"cost",{sub:1});
-        h+=block("車検",m=>T("車検",m),m=>A(m)["車検"]||0,"cost",{sub:1});
-        return;}
-      h+=block(a,m=>T(a,m),m=>A(m)[a]||0,"cost",{share:1});
-      if(a==="給与手当"){   // 代表 2026-12-15「給与はアルバイトと固定を分解」
-        h+=block("アルバイト",m=>T("給与手当/アルバイト",m),m=>A(m)["給与手当/アルバイト"]||0,"cost",{sub:1});
-        h+=block("固定給（社員）",m=>T("給与手当/社員",m),m=>A(m)["給与手当/社員"]||0,"cost",{sub:1});
-        const oth=m=>(A(m)["給与手当"]||0)-(A(m)["給与手当/アルバイト"]||0)-(A(m)["給与手当/社員"]||0);
-        if(MONTHS.some(m=>oth(m)!==0))h+=block("その他（本部・会計の給与手当）",()=>null,oth,"cost",{sub:1,note:"計画に無い分"});
-      }});
-    h+=block("【販売費及び一般管理費合計】",m=>T("#販管費合計",m)!=null?T("#販管費合計",m):sgaT(m),m=>A(m)["販管費合計"]||0,"cost",{b:1,share:1});
-    h+=block("【営業利益】",m=>T("#営業利益",m)!=null?T("#営業利益",m):(T("売上高",m)||0)-costT(m),m=>A(m)["営業利益"]||0,"profit",{b:1,share:1});
+    rows.forEach(r=>{
+      if(r.n==="【販売費及び一般管理費合計】")extra.forEach(a=>{h+=block(a+"（計画にない）",()=>null,m=>A(m)[a]||0,"cost",{note:"PLにあり、計画に科目がない支出"});});
+      const b=/^【/.test(r.n)||r.n==="レンタカー売上";
+      h+=block(r.n,m=>r.v[MONTHS.indexOf(m)],actOf(r.n),kindOf(r.n),{sub:r.sub,b,share:!r.sub});
+    });
     h+=sec("今年度の指標");
     h+=cntRow("件数",m=>kp(m).n);
-    h+=block("公式サイトの売上",m=>null,m=>kp(m).off_r,"sales",{});
+    h+=block("公式サイトの売上",()=>null,m=>kp(m).off_r,"sales",{});
     h+=rateRow("補償の加入率（免責以上）",()=>null,m=>{const k=kp(m);return k.n?k.ins/k.n:null;});
     h+=rateRow("安心ワイドパックの加入率",()=>null,m=>{const k=kp(m);return k.n?k.noc/k.n:null;});
     h+=rateRow("稼働率",()=>0.5,util,"計画50%（全店・全月）");
     h+='</table></div>';
-    h+='<div class="fn-note">計画＝共有した来期事業計画（2026/11〜2027/10）の店の数字そのまま（税抜）。実績＝📒PLタブと同じ計算（税込）を税抜に直したもの（給与・法定福利費・保険料・租税公課はそのまま、他は÷1.1）。'+
-      '差異＝実績−計画（今月まで。合計の差異も今月までの合計）。支出は計画を超えると赤（⚠️）、売上・利益は計画に届かないと赤。右端は、計画の行が構成比（年間の売上高に対する割合）、実績の行が達成率（年間の計画に対する実績）。今月より先の実績（薄い字）は、今入っている予約の分。更新：'+esc(S.gen||'')+'</div>';
+    h+='<div class="fn-note">計画＝共有した来期事業計画書（2026/11〜2027/10）の科目と数字そのまま（税抜）。実績＝📒PLタブと同じ計算（税込）を税抜に直し（給与・法定福利費・保険料・租税公課はそのまま、他は÷1.1）、計画の科目に当てはめたもの。計画にない科目の支出は「（計画にない）」として販管費合計の上に出します。'+
+      '差異＝実績−計画（今月まで）。支出は計画を超えると赤（⚠️）、売上・利益は届かないと赤。右端は、計画の行が構成比、実績の行が年間の達成率。今月より先の実績（薄い字）は今入っている予約の分。—は実績を取る元がない行。更新：'+esc(S.gen||'')+'</div>';
     $("finPV").innerHTML=h;
   }
   async function show(){
