@@ -88,8 +88,8 @@ window.PLANVS=(function(){
         const oth=m=>(A(m)["給与手当"]||0)-(A(m)["給与手当/アルバイト"]||0)-(A(m)["給与手当/社員"]||0);
         if(MONTHS.some(m=>oth(m)!==0))h+=block("その他（本部・会計の給与手当）",()=>null,oth,"cost",{sub:1,note:"計画に無い分"});
       }});
-    h+=block("【販売費及び一般管理費合計】",sgaT,m=>A(m)["販管費合計"]||0,"cost",{b:1,share:1});
-    h+=block("【営業利益】",m=>(T("売上高",m)||0)-costT(m),m=>A(m)["営業利益"]||0,"profit",{b:1,share:1});
+    h+=block("【販売費及び一般管理費合計】",m=>T("#販管費合計",m)!=null?T("#販管費合計",m):sgaT(m),m=>A(m)["販管費合計"]||0,"cost",{b:1,share:1});
+    h+=block("【営業利益】",m=>T("#営業利益",m)!=null?T("#営業利益",m):(T("売上高",m)||0)-costT(m),m=>A(m)["営業利益"]||0,"profit",{b:1,share:1});
     h+=sec("今年度の指標");
     h+=cntRow("件数",m=>kp(m).n);
     h+=block("公式サイトの売上",m=>null,m=>kp(m).off_r,"sales",{});
