@@ -17,10 +17,16 @@ window.PLANVS=(function(){
     return {T:pv.data.targets||{},K:pv.data.kpi||{},gen:act.gen||pv.data.generated,sales:act.sales||{},A:{},act};
   }
   const T=(it,m)=>{const v=S.T[it]&&S.T[it][m];return v==null?null:+v;};
-  const A=m=>S.A[m]||(S.A[m]=S.act.month(m));
-  const kp=m=>S.K[m]||{};
+  // 2026-12-15 代表「なぜ計画の数字を変えるの？」→ 計画は共有した事業計画（税抜）のまま。実績（PLは税込）を税抜に直して比べる。
+  // 給与・法定福利・保険料・租税公課・減価償却などは消費税がかからないのでそのまま、他は÷1.1
+  const NOTAX=new Set(["給与手当","賞与","賞与引当金繰入額","法定福利費","福利厚生費","保険料","租税公課","減価償却費"]);
+  const ex=(k,v)=>(v==null?v:(NOTAX.has(k)||k.indexOf("給与手当/")===0?v:Math.round(v/1.1)));
+  const A=m=>{if(S.A[m])return S.A[m];const o=S.act.month(m),x={};Object.keys(o).forEach(k=>{if(typeof o[k]==="number")x[k]=ex(k,o[k]);});
+    const sga=FIN.PLROWS.filter(([a,k])=>k!=="calc"&&a!=="売上高"&&a!=="売上原価").reduce((t,[a])=>t+(x[a]||0),0);
+    x["粗利"]=(x["売上高"]||0)-(x["売上原価"]||0);x["販管費合計"]=sga;x["営業利益"]=x["粗利"]-sga;x._cost=(x["売上原価"]||0)+sga;return S.A[m]=x;};
+  const kp=m=>{const k=S.K[m]||{},o={};Object.keys(k).forEach(j=>{o[j]=['n','ins','noc','off_n','opt_n'].includes(j)?k[j]:Math.round((+k[j]||0)/1.1);});return o;};
   const util=m=>{const u=(S.sales[m]&&S.sales[m].util)||{};let rd=0,ad=0;Object.values(u).forEach(x=>{rd+=+x.rd||0;ad+=+x.ad||0;});return ad?rd/ad:null;};
-  const offPrev=m=>{const p=S.sales[addYm(m,-12)];if(!p)return null;let r=0;Object.entries(p.chan||{}).forEach(([c,x])=>{if(["自社HP","HANDYMAN","直予約"].includes(c))r+=+x.r||0;});return r;};
+  const offPrev=m=>{const p=S.sales[addYm(m,-12)];if(!p)return null;let r=0;Object.entries(p.chan||{}).forEach(([c,x])=>{if(["自社HP","HANDYMAN","直予約"].includes(c))r+=+x.r||0;});return Math.round(r/1.1);};
   function costItems(){return FIN.PLROWS.filter(([a,k])=>k!=="calc"&&a!=="売上高"&&a!=="売上原価").map(([a])=>a).filter(a=>S.T[a]||MONTHS.some(m=>(A(m)[a]||0)!==0));}
 
   // 1科目＝3行（計画・実績・差異）。kind: sales・profit（届かないと赤）／cost（超えると赤）
@@ -52,7 +58,7 @@ window.PLANVS=(function(){
     const sgaT=m=>ci.reduce((s,i)=>s+(T(i,m)||0),0);
     const costT=m=>(T("売上原価",m)||0)+sgaT(m);
     const over=["売上原価"].concat(ci).filter(a=>T(a,now)!=null&&(A(now)[a]||0)>(T(a,now)||0)).map(a=>a+' +'+n0((A(now)[a]||0)-(T(a,now)||0))+'円');
-    let h='<div class="pv-title"><b>損益計算書（月次推移）</b>　2026/11〜2027/10　'+(STORE==="nha"?"那覇店":"札幌店")+'　（税込）（単位：円）</div>';
+    let h='<div class="pv-title"><b>損益計算書（月次推移）</b>　2026/11〜2027/10　'+(STORE==="nha"?"那覇店":"札幌店")+'　（税抜）（単位：円）</div>';
     h+='<div class="pv-alert'+(over.length?'':' ok')+'">'+(over.length?'⚠️ 今月（'+(+now.slice(5))+'月）計画を超えている支出：'+over.map(esc).join('／'):'✅ 今月（'+(+now.slice(5))+'月）は、どの支出も計画の範囲内です')+'</div>';
     h+='<div class="fn-scroll"><table class="pv"><tr><th class="pv-n">科目</th><th></th>'+MONTHS.map(m=>'<th'+(m===now?' class="pv-now"':'')+'>'+(+m.slice(5))+'月</th>').join('')+'<th>合計</th><th>構成比／達成率</th></tr>';
     h+=sec("売上");
@@ -91,7 +97,7 @@ window.PLANVS=(function(){
     h+=rateRow("安心ワイドパックの加入率",()=>null,m=>{const k=kp(m);return k.n?k.noc/k.n:null;});
     h+=rateRow("稼働率",()=>0.5,util,"計画50%（全店・全月）");
     h+='</table></div>';
-    h+='<div class="fn-note">計画＝来期事業計画（2026/11〜2027/10）の店の数字を、PLと同じ税込に直したもの（給与・法定福利費・保険料・租税公課はそのまま、他は×1.1）。実績＝📒PLタブと同じ計算（売上は返却月の予約＋予約外、支出は出納帳・カード・車両マスタ・手入力）。'+
+    h+='<div class="fn-note">計画＝共有した来期事業計画（2026/11〜2027/10）の店の数字そのまま（税抜）。実績＝📒PLタブと同じ計算（税込）を税抜に直したもの（給与・法定福利費・保険料・租税公課はそのまま、他は÷1.1）。'+
       '差異＝実績−計画（今月まで。合計の差異も今月までの合計）。支出は計画を超えると赤（⚠️）、売上・利益は計画に届かないと赤。右端は、計画の行が構成比（年間の売上高に対する割合）、実績の行が達成率（年間の計画に対する実績）。今月より先の実績（薄い字）は、今入っている予約の分。更新：'+esc(S.gen||'')+'</div>';
     $("finPV").innerHTML=h;
   }
