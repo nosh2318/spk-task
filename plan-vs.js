@@ -37,9 +37,10 @@ window.PLANVS=(function(){
     const sY=MONTHS.reduce((s,m)=>s+(T("売上高",m)||0),0);
     const bad=(t,a)=>{if(t==null||a==null)return false;const d=a-t;return kind==="cost"?d>0:d<0;};
     const cls=(t,a)=>t==null||a==null||a===t?'':(bad(t,a)?'pv-ng':'pv-ok');
-    let h='<tr class="pv-p'+(o.b?' pv-b':'')+'"><td class="pv-n'+(o.sub?' pv-sub':'')+'" rowspan="3">'+esc(name)+(o.note?'<div class="pv-note">'+esc(o.note)+'</div>':'')+'</td><td class="pv-k">計画</td>'+ts.map(v=>'<td>'+n0(v)+'</td>').join('')+'<td>'+n0(tY)+'</td><td>'+(o.share&&sY&&tY!=null?pct(tY/sY):'')+'</td></tr>';
-    h+='<tr class="pv-a'+(o.b?' pv-b':'')+'"><td class="pv-k">実績</td>'+as.map((v,i)=>'<td class="'+(MONTHS[i]>now?'pv-fut':'')+'">'+n0(v)+'</td>').join('')+'<td>'+n0(aY)+'</td><td>'+(tY>0?pct(aY/tY):'')+'</td></tr>';
-    h+='<tr class="pv-d"><td class="pv-k">差異</td>'+as.map((v,i)=>{const t=ts[i];if(t==null||MONTHS[i]>now)return '<td>—</td>';return '<td class="'+cls(t,v)+'">'+(v-t>0?'+':'')+n0(v-t)+(kind==="cost"&&bad(t,v)?' ⚠️':'')+'</td>';}).join('')+(()=>{let tt=0,aa=0,any=false;MONTHS.forEach((m,i)=>{if(m<=now&&ts[i]!=null){tt+=ts[i];aa+=as[i]||0;any=true;}});return '<td class="'+(any?cls(tt,aa):'')+'">'+(any?(aa-tt>0?'+':'')+n0(aa-tt):'—')+'</td><td class="pv-note">今月までの差異</td>';})()+'</tr>';
+    const sc=o.sub?' pv-s':'';
+    let h='<tr class="'+(o.sub?'pv-s pv-s1':'pv-p')+(o.b?' pv-b':'')+'"><td class="pv-n'+(o.sub?' pv-sub':'')+'" rowspan="3">'+(o.sub?'└ ':'')+esc(name)+(o.note?'<div class="pv-note">'+esc(o.note)+'</div>':'')+'</td><td class="pv-k">計画</td>'+ts.map(v=>'<td>'+n0(v)+'</td>').join('')+'<td>'+n0(tY)+'</td><td>'+(o.share&&sY&&tY!=null?pct(tY/sY):'')+'</td></tr>';
+    h+='<tr class="pv-a'+sc+(o.b?' pv-b':'')+'"><td class="pv-k">実績</td>'+as.map((v,i)=>'<td class="'+(MONTHS[i]>now?'pv-fut':'')+'">'+n0(v)+'</td>').join('')+'<td>'+n0(aY)+'</td><td>'+(tY>0?pct(aY/tY):'')+'</td></tr>';
+    h+='<tr class="pv-d'+sc+'"><td class="pv-k">差異</td>'+as.map((v,i)=>{const t=ts[i];if(t==null||MONTHS[i]>now)return '<td>—</td>';return '<td class="'+cls(t,v)+'">'+(v-t>0?'+':'')+n0(v-t)+(kind==="cost"&&bad(t,v)?' ⚠️':'')+'</td>';}).join('')+(()=>{let tt=0,aa=0,any=false;MONTHS.forEach((m,i)=>{if(m<=now&&ts[i]!=null){tt+=ts[i];aa+=as[i]||0;any=true;}});return '<td class="'+(any?cls(tt,aa):'')+'">'+(any?(aa-tt>0?'+':'')+n0(aa-tt):'—')+'</td><td class="pv-note">今月までの差異</td>';})()+'</tr>';
     return h;
   }
   function rateRow(name,tf,af,note){
