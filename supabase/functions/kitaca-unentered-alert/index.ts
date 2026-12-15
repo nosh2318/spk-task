@@ -21,8 +21,12 @@ Deno.serve(async (req) => {
     const ins = await fetch(`${SB_URL}/rest/v1/spk_kitaca_alert_sent?on_conflict=task_id`, { method: "POST", headers: { ...H, Prefer: "resolution=ignore-duplicates,return=representation" }, body: JSON.stringify({ task_id: t.task_id }) });
     const got = ins.ok ? await ins.json() : [];
     if (!Array.isArray(got) || got.length === 0) continue;
-    const kind = t.type === "DEL" ? "お届け" : "回収";
-    const text = `🔴 Kitaca残高が未入力です：${t.staff} さん ${t.date} ${t.time || ""} ${kind}（公共交通で移動・完了から30分以上）。個別URLの経路画面で「この案を使った」を押して残高を入れてください`;
+    // 種類名はタスクの type をそのまま出す（DEL＝お届け・COL＝回収のみ日本語に直す。事前駐車などはそのまま）
+    const kind = t.type === "DEL" ? "お届け" : t.type === "COL" ? "回収" : String(t.type || "タスク");
+    const how = (t.type === "DEL" || t.type === "COL")
+      ? "個別URLの経路画面で「この案を使った」を押して残高を入れてください"
+      : "個別URLのタスクの青いボタン「Kitaca残高を入れる」から入れてください";
+    const text = `🔴 Kitaca残高が未入力です：${t.staff} さん ${t.date} ${t.time || ""} ${kind}（公共交通で移動・完了から30分以上）。${how}`;
     let ok = false;
     try {
       const s = await fetch("https://slack.com/api/chat.postMessage", { method: "POST", headers: { Authorization: `Bearer ${SLACK_TOKEN}`, "content-type": "application/json; charset=utf-8" }, body: JSON.stringify({ channel: CHANNEL, text, unfurl_links: false }) });
