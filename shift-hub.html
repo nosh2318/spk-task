@@ -1056,6 +1056,87 @@ function glUnsetList(){
   return items;
 }
 function glEffect(k){return {trip_cost:'出張費は費用に含めていません（合計は「出張費を除く」）。',break_min:'休憩を引かない時間で計算しています（各店APPと同じ）。',van_driver:'送迎の人数計算に使っていません。現状は1台で計算しています。',van2:'2台体制は比較案としても計算していません。',home_need_nha:'GLが抜けた那覇は「出勤者が1人以上残るか」だけで見ています。',home_need_spk:'GLが抜けた札幌は「出勤者が1人以上残るか」だけで見ています。',spk_deadline:'札幌の締切は表示していません。'}[k]||'未判定です。';}
+/* ===== 比較案の保存・採用（ハブ内だけ）／変更一覧と反映前の確認（読取のみ）。出勤簿へ書く「確定反映」は別操作で、審査通過まで未提供 ===== */
+const GL_TBL={bt:['B','bt_shifts','バイト高松'],nha:['A','nha_shifts','那覇'],spk:['A','shifts','札幌']};
+let glScnList=[],glScnState='none',glScnErr='',glPre=null;
+function glRawName(sk,agg){const x=(staffByStore[sk]||[]).find(s=>aggKey(s.name)===agg);return x?(x.raw||x.name):null;}
+function glSnap(c){return c&&c.symbol?{sym:c.symbol,memo:c.memo||'',st:c.plan?'plan':'ok',a:c.start||'',e:c.end||''}:null;}
+// 案から「出勤簿に入れる変更」の一覧を作る（本日以降・グループ＝GL1ブロックの高松側＋元の店側）
+function glBuildChanges(sc){
+  const run=glRun(sc,glMonths());const ch=[];
+  Object.values(run.res).forEach(R=>{
+    R.dayList.forEach(d=>d.props.forEach(pr=>ch.push({g:'pt:'+d.dt+':'+pr.nm,store:'bt',date:d.dt,name:pr.raw||pr.nm,sym:'●',a:pr.a,e:pr.e,before:glSnap(((masterByStore.bt||{})[pr.nm]||{})[d.dt]),why:'人手不足の日の暫定バイト'})));
+    R.blocks.forEach(b=>{if(!b.isGL||!b.who)return;const g='gl:'+b.ym+':'+b.bi;const nm=b.who;
+      const btRaw=glRawName('bt',nm);
+      b.dates.forEach(dt=>{ch.push({g,store:'bt',date:dt,name:btRaw||nm,unresolved:!btRaw,sym:'●',a:null,e:null,before:glSnap(glCell('bt',nm,dt)),why:'GL応援（'+nm+'）'+(btRaw?'':'：高松の名簿に名前がないため反映できません')});});
+      if(b.imp)b.imp.changes.forEach(x=>{const raw=glRawName(x.sk,nm);const c=glCell(x.sk,nm,x.dt);ch.push({g,store:x.sk,date:x.dt,name:raw||nm,unresolved:!raw,sym:'出',a:null,e:null,before:glSnap(c),why:'GL応援のため元の店の出勤を外す（'+(x.confirmed?'確定済み':'未確定')+'）'});});
+    });
+  });
+  return ch;
+}
+async function glScnLoad(){
+  if(glScnState==='loading')return;if(!tokenFor('A')){glScnState='noauth';return;}
+  glScnState='loading';
+  try{glScnList=await sbGetAll('A','shifthub_scenarios?select=id,name,created_at,result&deleted=eq.false&order=id.desc');glScnState='ok';glScnErr='';}
+  catch(e){glScnState='err';glScnErr=String(e.message||e);}
+  render();
+}
+async function glScnSave(){
+  if(!tokenFor('A')){toast('ログインしてください');return;}
+  const nm=prompt('この比較案の名前（例：GL2週・12月暫定）');if(!nm)return;
+  const sc=GL.scn;const conds={};Object.keys(GL_DEF).forEach(k=>{const o=glv(k);conds[k]={state:o.st==='prov'?'provisional':o.st,value:o.v};});
+  const run=glRun(sc,glMonths());const s=glSum(run,'all');const ch=glBuildChanges(sc);
+  const body={name:nm,conditions:{base:conds,person:GL.person,pool:GL.pool,scn:sc,mode:GL.mode[sc]||'rec',weekSel:GL.weekSel[sc]||{}},
+    result:{status:'draft',savedAt:new Date().toISOString(),scn:sc,summary:{days:s.days,judged:s.judged,prov:s.prov,glDays:s.glDays,cost:Math.round(run.res?Object.values(run.res).reduce((a,r)=>a+r.cost,0):0),estimate:true},changes:ch}};
+  try{await sbPost('A','shifthub_scenarios',body);toast('比較案を保存しました（出勤簿は変えていません）');glScnState='none';glScnLoad();}
+  catch(e){toast('保存に失敗しました：'+e.message);}
+}
+async function glScnAdopt(id){
+  const r=glScnList.find(x=>x.id===id);if(!r)return;
+  const res=Object.assign({},r.result,{status:'adopted',adoptedAt:new Date().toISOString()});
+  try{const x=await fetch(PROJ.A.url+'/rest/v1/shifthub_scenarios?id=eq.'+id,{method:'PATCH',headers:hdr('A'),body:JSON.stringify({result:res})});if(!x.ok)throw new Error('HTTP '+x.status);
+    toast('採用しました（ハブ内のみ・出勤簿は変えていません）');glScnState='none';glScnLoad();}catch(e){toast('失敗：'+e.message);}
+}
+// 反映前の確認：3店のマスターを今あらためて読み、案を作った時と変わった行は「競合」として外す。ここでは何も書かない
+async function glPreview(id){
+  const r=glScnList.find(x=>x.id===id);if(!r)return;const ch=(r.result&&r.result.changes)||[];
+  glPre={id,name:r.name,state:'loading',rows:[]};render();
+  try{
+    const by={};ch.forEach(c=>{(by[c.store]=by[c.store]||[]).push(c);});
+    const cur={};
+    for(const sk of Object.keys(by)){const [pj,tb]=GL_TBL[sk];const ds=by[sk].map(c=>c.date).sort();
+      const rows=await sbGetAll(pj,tb+'?select=date,staff_name,symbol,memo,status,start_time,end_time&date=gte.'+ds[0]+'&date=lte.'+ds[ds.length-1]+'&order=date');
+      cur[sk]={};rows.forEach(x=>{cur[sk][x.date+'|'+x.staff_name]=x;});}
+    const out=ch.map(c=>{const x=(cur[c.store]||{})[c.date+'|'+c.name];let st='ok',msg='';
+      if(c.unresolved){st='ng';msg='名前が名簿にありません';}
+      else if(c.date<jstToday()){st='ng';msg='過去の日付';}
+      else if(!c.before){ if(x){st='ng';msg='案を作った後に入力されています（'+(x.symbol||'空')+'）';} }
+      else{ if(!x||x.symbol!==c.before.sym||(x.memo||'')!==c.before.memo||((x.status==='確定'||!x.status)?'ok':'plan')!==c.before.st){st='ng';msg='案を作った後に変更されています'+(x?'（今は '+(x.symbol||'空')+'）':'（行が消えています）');} }
+      return Object.assign({},c,{pst:st,msg});});
+    // グループ単位：1行でも反映できなければ、そのグループ全体を反映しない
+    const bad={};out.forEach(o=>{if(o.pst==='ng')bad[o.g]=1;});
+    out.forEach(o=>{if(o.pst==='ok'&&bad[o.g]){o.pst='hold';o.msg='同じ応援の他の行が反映できないため保留';}});
+    glPre={id,name:r.name,state:'ok',rows:out,at:new Date().toISOString()};
+  }catch(e){glPre={id,name:r.name,state:'err',rows:[],msg:String(e.message||e)};}
+  render();
+}
+function glScnHtml(){
+  if(glScnState==='none')glScnLoad();
+  const lst=glScnState==='noauth'?'<div class="s">ログインすると保存した比較案が出ます。</div>':glScnState==='err'?'<div class="s" style="color:#b91c1c">読込失敗：'+esc(glScnErr)+'</div>':glScnState!=='ok'?'<div class="s">読込中…</div>':
+   (glScnList.length?'<table class="glt"><tr><th>名前</th><th>保存日時</th><th>状態</th><th>変更行数</th><th></th></tr>'+glScnList.map(r=>{const rs=r.result||{};const t=new Date(+new Date(r.created_at)+9*3600e3).toISOString().slice(5,16).replace('T',' ');
+     return '<tr><td>'+esc(r.name)+'</td><td>'+t+'</td><td>'+(rs.status==='adopted'?'<b style="color:#15803d">採用（ハブ内）</b>':'下書き')+'</td><td>'+((rs.changes||[]).length)+'</td><td>'+(rs.status==='adopted'?'':'<button class="btn" onclick="glScnAdopt('+r.id+')">この案を採用</button> ')+'<button class="btn btn-ghost" onclick="glPreview('+r.id+')">反映前の確認</button></td></tr>';}).join('')+'</table>':'<div class="s">保存した比較案はまだありません。</div>');
+  let pv='';
+  if(glPre){
+    if(glPre.state==='loading')pv='<div class="s">3店の出勤簿を今の状態で読み直しています…</div>';
+    else if(glPre.state==='err')pv='<div class="s" style="color:#b91c1c">読み直しに失敗：'+esc(glPre.msg)+'（何も書いていません）</div>';
+    else{const n={ok:0,ng:0,hold:0};glPre.rows.forEach(o=>n[o.pst]++);
+      const jt=ymd=>ymd.slice(5).replace('-','/');
+      pv='<div style="margin-top:8px"><b>「'+esc(glPre.name)+'」の反映前の確認</b>　<span class="s">今あらためて各店の出勤簿を読んだ結果です。</span><br>反映できる <b style="color:#15803d">'+n.ok+'</b>行／競合 <b style="color:#b91c1c">'+n.ng+'</b>行／保留 <b style="color:#b45309">'+n.hold+'</b>行　<span class="s">競合・保留の行は上書きしません。</span>'+
+      '<table class="glt"><tr><th>店</th><th>日</th><th>人</th><th>変更前→変更後</th><th>理由</th><th>状態</th></tr>'+glPre.rows.map(o=>'<tr><td>'+GL_TBL[o.store][2]+'</td><td>'+jt(o.date)+'</td><td>'+esc(o.name)+'</td><td>'+(o.before?esc(o.before.sym):'空')+' → <b>'+o.sym+'</b>'+(o.a!=null?' '+o.a+'-'+o.e+'時':'')+'</td><td class="s">'+esc(o.why)+'</td><td>'+(o.pst==='ok'?'反映できる':'<span style="color:'+(o.pst==='ng'?'#b91c1c':'#b45309')+'">'+esc(o.msg)+'</span>')+'</td></tr>').join('')+'</table>'+
+      '<div class="s" style="margin-top:4px">「確定して出勤簿へ反映」はまだ使えません（書込の審査が終わるまで）。この画面では出勤簿は一切書き換えません。</div></div>';}
+  }
+  return '<div class="glbox"><b>比較案の保存と採用</b>　<button class="btn" onclick="glScnSave()">いまの比較（'+(GL_SCN.find(x=>x[0]===GL.scn)||['','' ])[1]+'）を保存</button><div class="s">保存・採用はこのハブの中だけです。各店の出勤簿・本人の画面・勤怠・給与には何も影響しません。出勤簿へ入れるのは、別操作の「確定して出勤簿へ反映」だけです。</div>'+lst+pv+'</div>';
+}
 function glHtml(){
   const months=glMonths();const scns=GL_SCN;
   if(storeStatus(STORES[2])!=='ok')return '<div class="glbox" style="color:#b91c1c;font-weight:700">高松の出勤簿が取得できていないため、比較できません（上部で高松にログインしてください）。</div>';
@@ -1118,6 +1199,7 @@ function glHtml(){
   <div class="glbox"><b>GLを置く週と担当者の案</b>　案：${scSel}　週の決め方：${mdSel}<div class="s" style="margin-top:4px">「推奨」は予約の件数・入力済みの日の不足・未入力の多さから選んだ週です。「先頭の週から」は推奨ではない仮置きです。週は手で変えられます（変えると「手動」になります）。担当者は、休みを避け、他店の出勤予定は外した場合の影響を見て選びます。</div>
   <div style="margin:6px 0"><span class="s">候補（外すと選ばれません）</span><br>${poolHtml}</div>${det}</div>
   <div class="glbox"><b>${dm.replace('-','年')}月の日別の案</b>（${scns.find(x=>x[0]===sc)[1]}）<div style="overflow-x:auto"><table class="glt"><tr><th>日</th><th>GL</th><th>必要</th><th>入力済みの出勤</th><th>暫定の提案</th><th>残る不足</th><th>状態</th></tr>${days}</table></div></div>
+  ${glScnHtml()}
   ${glCostBlock()}
   <div class="glbox"><b>高松バイト個人の勤務条件</b><span class="s">（別チャットで整理した内容をここへ。空欄は未設定＝未判定）</span>
   <table class="glt"><tr><th>名前</th><th>連勤上限（日）</th><th>月の時間上限</th><th>月の給与上限（円）</th><th>1回の最短（時間）</th><th>勤務不可の曜日（例 月木／なし）</th><th>状態</th></tr>${pc}</table>
