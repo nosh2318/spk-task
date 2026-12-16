@@ -1,0 +1,193 @@
+import os,sys,json,subprocess,time,threading,http.server,socketserver,functools,urllib.request,re
+sys.path.insert(0,os.path.expanduser('~/tmp/shiftinv'))
+from playwright.sync_api import sync_playwright
+def key(n): return open(os.path.expanduser('~/.config/keydrop/'+n)).read().strip()
+PORT=8799
+shim=subprocess.Popen(['/tmp/pgv/bin/python','shim.py',str(PORT)],cwd=os.path.dirname(os.path.abspath(__file__)),stdout=open('/tmp/shim.log','w'),stderr=subprocess.STDOUT)
+time.sleep(8)
+def ctl(**b):
+    r=urllib.request.Request(f'http://127.0.0.1:{PORT}/_ctl',data=json.dumps(b).encode(),headers={'Content-Type':'application/json'})
+    return json.load(urllib.request.urlopen(r))
+def sql(q,*a): return ctl(sql=q,args=list(a))
+# --- 本番の出勤簿（読取のみ）を検証用DBへコピー
+P={'A':('https://ckrxttbnawkclshczsia.supabase.co',key('main_service_key')),'B':('https://ggqugvyskyiblxiycpci.supabase.co',key('bt_service_key'))}
+def prod(p,path):
+    out=[];o=0
+    while True:
+        u,k=P[p];r=urllib.request.urlopen(urllib.request.Request(u+'/rest/v1/'+path+f'&limit=1000&offset={o}',headers={'apikey':k,'Authorization':'Bearer '+k}),timeout=60);d=json.load(r);out+=d
+        if len(d)<1000:return out
+        o+=1000
+def seed():
+    sql("truncate nha_shifts,bt_shifts,shifts,shifthub_scenarios,shifthub_conditions,audit_log restart identity")
+    for p,t,cols in [('A','nha_shifts','date,staff_name,symbol,start_time,end_time,memo,status'),('B','bt_shifts','date,staff_name,symbol,start_time,end_time,memo,status'),('A','shifts','date,staff_name,symbol,start_time,end_time,memo,status')]:
+        rows=prod(p,t+'?select='+cols+'&date=gte.2026-11-01&order=date')
+        for i in range(0,len(rows),500):
+            req=urllib.request.Request(f'http://127.0.0.1:{PORT}/rest/v1/{t}',data=json.dumps(rows[i:i+500]).encode(),headers={'Content-Type':'application/json'},method='POST');urllib.request.urlopen(req)
+    sql("truncate audit_log restart identity")
+def snap(): return {t:sql(f"select * from {t} order by 1,2") for t in ['nha_shifts','bt_shifts','shifts']}
+class Q(http.server.SimpleHTTPRequestHandler):
+    def log_message(self,*a): pass
+srv=socketserver.TCPServer(('127.0.0.1',0),functools.partial(Q,directory='/tmp/shifttest'));hp=srv.server_address[1]
+threading.Thread(target=srv.serve_forever,daemon=True).start()
+violations=[];results=[]
+def check(name,ok,detail=''):
+    results.append((name,bool(ok),detail));print(('OK  ' if ok else 'NG  ')+name,detail,flush=True)
+TB=re.compile(r'^https://(ckrxttbnawkclshczsia|ggqugvyskyiblxiycpci)\.supabase\.co/rest/v1/(bt_shifts|nha_shifts|shifts|shifthub_scenarios|shifthub_conditions)(\?.*)?$')
+def handler(route):
+    req=route.request;m=TB.match(req.url)
+    if m:
+        u=f'http://127.0.0.1:{PORT}/rest/v1/{m.group(2)}'+(m.group(3) or '')
+        h={k:v for k,v in req.headers.items() if k.lower() in('x-hdm-actor','content-type','prefer')}
+        r=route.fetch(url=u,headers=h);route.fulfill(response=r);return
+    if 'supabase.co' in req.url and req.method!='GET':
+        violations.append(req.method+' '+req.url[:100]);route.abort();return
+    route.continue_()
+exp=int(time.time())+7200
+seed()
+with sync_playwright() as pw:
+    b=pw.chromium.launch(channel='chrome',headless=True);pg=b.new_page(viewport={'width':1500,'height':1000})
+    errs=[];pg.on('pageerror',lambda e:errs.append(str(e)))
+    pg.on('dialog',lambda d:d.accept('検証案'))
+    pg.route(re.compile(r'https://.*\.supabase\.co/.*'),handler)
+    pg.goto(f'http://127.0.0.1:{hp}/shift-hub.html')
+    pg.evaluate("""([a,b])=>{localStorage.clear();localStorage.setItem('shifthub_tokA',JSON.stringify({access_token:a,expires_at:%d}));localStorage.setItem('shifthub_tokB',JSON.stringify({access_token:b,expires_at:%d}));}"""%(exp,exp),[key('main_service_key'),key('bt_service_key')])
+    pg.reload();pg.wait_for_timeout(9000);pg.click('#tab-gl');pg.wait_for_timeout(5000)
+    pg.evaluate("GL.scn='3';GL_REFLECT_ENABLED=true");pg.evaluate("glScnSave()");pg.wait_for_timeout(6000)
+    try:print(urllib.request.urlopen(f'http://127.0.0.1:{PORT}/rest/v1/shifthub_scenarios?select=id,name,created_at,result&deleted=eq.false&order=id.desc&limit=1000&offset=0').read()[:200])
+    except urllib.error.HTTPError as e:print(e.read())
+    print('DEBUG',pg.evaluate("[glScnState,glScnErr,glScnList.length]"),sql("select count(*) from shifthub_scenarios"),violations,errs[:3])
+    sid=pg.evaluate("glScnList[0].id");ch=pg.evaluate("glScnList[0].result.changes")
+    groups={}
+    for c in ch:groups.setdefault(c['g'],[]).append(c)
+    print('案の行数',len(ch),'グループ',len(groups),'update',sum(1 for c in ch if c['op']=='update'),'stats',pg.evaluate("glScnList[0].result.stats"))
+    base=snap();sql("truncate audit_log restart identity")
+    def make():
+        pg.evaluate("(async()=>{glScnState='none';await glScnSave();})()");pg.wait_for_timeout(3000)
+        pg.evaluate("(async()=>{glScnState='none';await glScnLoad();})()");pg.wait_for_timeout(3000)
+        sid=pg.evaluate("glScnList[0].id");ch=pg.evaluate("glScnList[0].result.changes")
+        groups={}
+        for c in ch:groups.setdefault(c['g'],[]).append(c)
+        return sid,ch,groups
+    def reflect():
+        try:pg.evaluate(f"glReflect({sid})")
+        except Exception as e:print('REFLECT ERR',str(e)[:300])
+        print('toast',pg.inner_text('#toast')[:80],errs[-2:],violations[-2:])
+        pg.wait_for_timeout(1500)
+        for _ in range(60):
+            if pg.evaluate("!!(glPre&&glPre.report)"):break
+            pg.wait_for_timeout(1000)
+        return pg.evaluate("glPre.report")
+    def newrows(a,bb):
+        out=[]
+        for t in a:
+            ka={(r['date'],r['staff_name']):r for r in a[t]};kb={(r['date'],r['staff_name']):r for r in bb[t]}
+            for k in kb:
+                if k not in ka or ka[k]!=kb[k]:out.append((t,k,'new' if k not in ka else 'chg'))
+            for k in ka:
+                if k not in kb:out.append((t,k,'del'))
+        return out
+    # ---- T1 正常
+    rep=reflect();after=snap();d=newrows(base,after)
+    done=[r for r in rep if r['st']=='反映しました']
+    check('T1 正常反映：全グループ完了',len(done)==len(groups),f'{len(done)}/{len(groups)}')
+    exp_rows=len(ch);check('T1 変更行数＝案の行数',len(d)==exp_rows,f'{len(d)} vs {exp_rows}')
+    memo_ok=all(sql(f"select 1 from {t} where date=%s and staff_name=%s and memo like '高松応援 #%%' and status='確定'",k[0],k[1]) for t,k,_ in d)
+    check('T1 書いた行は全て目印メモ・確定',memo_ok)
+    aud=sql("select actor,count(*) n from audit_log where tbl in('nha_shifts','bt_shifts','shifts') group by actor")
+    check('T1 書込の主体は shift-hub のみ',[a['actor'] for a in aud]==['shift-hub'],str(aud))
+    pre=sql("select count(*) n from audit_log")[0]['n'];rep2=reflect();post=sql("select count(*) n from audit_log")[0]['n']
+    check('T1 再実行しても二重に書かない',all(r['st']=='済み' for r in rep2) and pre==post,f'監査{pre}->{post}')
+    # ---- T2 戻し（人が後から変えた行は触らない）
+    g0=list(groups)[0];rows0=[c for c in groups[g0]]
+    victim=rows0[0];t=GL=None
+    tbl={'bt':'bt_shifts','nha':'nha_shifts','spk':'shifts'}[victim['store']]
+    sql(f"update {tbl} set memo='人が手で変更' where date=%s and staff_name=%s",victim['date'],victim['name'])
+    pg.evaluate(f"glUndoDone({sid},'{g0}')");pg.wait_for_timeout(5000)
+    left=sql(f"select memo from {tbl} where date=%s and staff_name=%s",victim['date'],victim['name'])
+    check('T2 後から変えられた行は残る（消さない・上書きしない）',left and left[0]['memo']=='人が手で変更',str(left))
+    others=[c for c in rows0[1:]]
+    gone=all(not sql(f"select 1 from {({'bt':'bt_shifts','nha':'nha_shifts','spk':'shifts'}[c['store']])} where date=%s and staff_name=%s and memo like '高松応援 #%%'",c['date'],c['name']) or c['op']=='update' for c in others)
+    check('T2 他の行は戻る（追加行は削除）',gone)
+    upd=[c for c in rows0 if c['op']=='update']
+    for c in upd:
+        r=sql(f"select symbol,memo from nha_shifts where date=%s and staff_name=%s",c['date'],c['name'])
+        check('T2 変更行は元の値(●・空メモ)に戻る' if c is not victim else 'T2 (変更行が人の変更対象)',(r[0]['symbol']=='●' and r[0]['memo']=='') if c is not victim else True,str(r))
+    rec=pg.evaluate(f"glScnList.find(x=>x.id=={sid}).result.reflect['{g0}'].state")
+    check('T2 状態は一部のみ戻した(partial)と記録',rec=='partial',rec)
+    # ---- T3 競合：案を作った後に人が入れた行 → そのグループは全体を書かない
+    seed();sql("truncate audit_log restart identity");base=snap()
+    sid,ch,groups=make();print('T3 make',sid,len(ch),list(groups)[:3],pg.evaluate('[glScnState,glScnErr,glScnList.length]'),sql('select id,jsonb_array_length(result->\'changes\') n from shifthub_scenarios'))
+    g1=[g for g in groups if g.startswith('gl:') and any(c['op']=='insert' for c in groups[g])][0];tg=[c for c in groups[g1] if c['op']=='insert'][0]
+    tb={'bt':'bt_shifts','nha':'nha_shifts','spk':'shifts'}[tg['store']]
+    sql(f"insert into {tb}(date,staff_name,symbol,memo,status) values(%s,%s,'公','人が先に入力','確定')",tg['date'],tg['name'])
+    base=snap();sql("truncate audit_log restart identity")
+    rep=reflect();after=snap()
+    r1=[r for r in rep if r['g']==g1][0]
+    check('T3 競合のあるグループは反映しない',r1['st'].startswith('競合'),r1['st'])
+    gw=[c for c in groups[g1]]
+    nowrote=all(not sql(f"select 1 from {({'bt':'bt_shifts','nha':'nha_shifts','spk':'shifts'}[c['store']])} where date=%s and staff_name=%s and memo like '高松応援 #%%'",c['date'],c['name']) for c in gw)
+    check('T3 そのグループは1行も書かれていない（片側だけの反映なし）',nowrote)
+    hr=sql(f"select symbol,memo from {tb} where date=%s and staff_name=%s",tg['date'],tg['name'])
+    check('T3 人が先に入れた行は無傷',hr[0]['symbol']=='公' and hr[0]['memo']=='人が先に入力',str(hr))
+    check('T3 他のグループは反映された',sum(1 for r in rep if r['st']=='反映しました')==len(groups)-1,str([r['st'] for r in rep][:5]))
+    # ---- T4 途中失敗→補償
+    seed();sql("truncate audit_log restart identity")
+    sid,ch,groups=make()
+    base=snap();sql("truncate audit_log restart identity")
+    gl_groups=[g for g in groups if g.startswith('gl:')]
+    big=max(gl_groups,key=lambda g:len(groups[g]));k=len(groups[big])//2
+    # 先に他グループを成功させるため、失敗は「書込 n 回目以降」。大きいグループを最初に処理させるため、他のグループ数を足し込む
+    order=sorted(groups.keys());pre_n=0
+    for g in order:
+        if g==big:break
+        pre_n+=len(groups[g])
+    ctl(fail_after=pre_n+k)
+    rep=reflect();ctl(reset=1);after=snap()
+    rb=[r for r in rep if r['g']==big][0]
+    check('T4 途中失敗は戻した旨を表示',rb['st'].startswith('途中で失敗→戻しました'),rb['st'])
+    wrote_big=[c for c in groups[big] if sql(f"select 1 from {({'bt':'bt_shifts','nha':'nha_shifts','spk':'shifts'}[c['store']])} where date=%s and staff_name=%s and memo like '高松応援 #%%'",c['date'],c['name'])]
+    check('T4 失敗したグループの書込済み行は全て戻っている',len(wrote_big)==0,f'残り{len(wrote_big)}')
+    st=pg.evaluate(f"glScnList.find(x=>x.id=={sid}).result.reflect['{big}'].state")
+    check('T4 記録は rolledback',st=='rolledback',st)
+    # ---- T5 補償中に人が変更した行を消さない
+    seed();sql("truncate audit_log restart identity")
+    sid,ch,groups=make()
+    gl_groups=sorted([g for g in groups if g.startswith('gl:') and sum(1 for c in groups[g] if c['op']=='insert')>=4]);first=gl_groups[0]
+    rows=sorted(groups[first],key=lambda c:(0 if c['store']=='bt' else 1,c['date']))
+    # 他グループより先に first が処理される保証が無いので、first 以前の書込数を数える
+    pre_n=0
+    for g in sorted(groups.keys()):
+        if g==first:break
+        pre_n+=len(groups[g])
+    h=rows[0]
+    ctl(hook=[pre_n+2,f"update bt_shifts set memo='現場が変更' where date='{h['date']}' and staff_name='{h['name']}'"])
+    ctl_fail=pre_n+3;
+    # フックは(pre_n+2)回目の後に人の変更を入れ、その次の書込から失敗させる
+    ctl(fail_after=pre_n+2)
+    rep=reflect();ctl(reset=1)
+    hr=sql("select memo from bt_shifts where date=%s and staff_name=%s",h['date'],h['name'])
+    rf=[r for r in rep if r['g']==first][0]
+    check('T5 補償でも現場が後から変えた行は消さない・上書きしない',hr and hr[0]['memo']=='現場が変更',f"{rf['st']} {hr}")
+    stt=pg.evaluate(f"glScnList.find(x=>x.id=={sid}).result.reflect['{first}'].state")
+    check('T5 一部だけ戻せた場合は partial と記録（見える）',stt=='partial',stt)
+    # ---- T6 途中停止（画面を閉じた想定）→補償→再実行
+    seed();sql("truncate audit_log restart identity")
+    sid,ch,groups=make()
+    first=sorted(g for g in groups if g.startswith('gl:') and sum(1 for c in groups[g] if c['op']=='insert')>=3)[0]
+    pg.evaluate("""async ([id,g])=>{const r=glScnList.find(x=>x.id===id);const rows=r.result.changes.filter(c=>c.g===g).sort((a,b)=>(a.store==='bt'?0:1)-(b.store==='bt'?0:1)||a.date.localeCompare(b.date));
+      const marker=glMemo(id,g);const rec={state:'inprogress',marker,rows:rows.map(o=>({store:o.store,date:o.date,name:o.name,op:o.op,sym:o.sym,a:o.a,e:o.e,before:o.before,done:false}))};
+      await glRec(id,g,rec);for(let i=0;i<2;i++){const x=await glApplyRow(rec.rows[i],marker);rec.rows[i].done=x.ok;await glRec(id,g,rec);} }""",[sid,first])
+    mk=f"高松応援 #{sid}-{first.replace('gl:','')}";n_before=len(sql("select 1 from bt_shifts where memo=%s",mk))
+    rep=reflect()
+    rf=[r for r in rep if r['g']==first][0]
+    check('T6 途中分が残るグループは自動で続けず、先に補償を求める',rf['st'].startswith('前回の途中分'),rf['st'])
+    pg.evaluate(f"glUndoGroup({sid},'{first}','補償').then(()=>glPreview({sid}))");pg.wait_for_timeout(4000)
+    n_after=len(sql("select 1 from bt_shifts where memo=%s",mk))
+    check('T6 補償で途中分が戻る',n_before==2 and n_after==0,f'{n_before}->{n_after}')
+    rep=reflect();rf=[r for r in rep if r['g']==first][0]
+    check('T6 補償後は再実行で反映できる',rf['st']=='反映しました',rf['st'])
+    check('本番への書込は一度もなかった',not violations,str(violations))
+    check('画面エラーなし',not [e for e in errs],str(errs[:2]))
+    b.close()
+print('RESULT',sum(1 for r in results if r[1]),'/',len(results))
+shim.terminate()

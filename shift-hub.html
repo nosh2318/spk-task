@@ -823,11 +823,13 @@ const GL_DEF={
 };
 const GL_PFIELDS=[['consec','連勤上限','日'],['maxH','月の時間上限','時間'],['maxPay','月の給与上限','円'],['minH','1回の最短勤務','時間']];
 const GL_NAMES={'齊藤竣一':'那覇','武山雄人':'札幌','大下紀孝':'流動','廣瀬公平':'未設定'};
+// 同一人物の店別の登録名（表記が違う人だけ）。既定は調査で見つかった候補＝「確認待ち」。確定するまで出勤簿への書込には使いません
+const GL_MAPDEF={}; // 追加の対応付けが要る人だけ入れる。齊藤竣一（斉藤/齋藤/斎藤）は表示名の統一(cn)で3店とも解決済み
 const GL_HOME={'齊藤竣一':'nha','武山雄人':'spk'};
 const GL_SCN=[['0','GLなし'],['1','GL 1週'],['2','GL 2週'],['3','GL 3週'],['c','カスタム']];
 const DOWN='日月火水木金土';
 let GL=(function(){let s={};try{s=JSON.parse(localStorage.getItem(GL_KEY)||'{}');}catch(e){}
-  s.vals=s.vals||{};s.pool=s.pool||{'齊藤竣一':true,'武山雄人':true,'大下紀孝':true,'廣瀬公平':false};s.weekSel=s.weekSel||{};s.mode=s.mode||{};s.person=s.person||{};s.view=s.view||'all';s.scn=s.scn||'3';return s;})();
+  s.vals=s.vals||{};s.pool=s.pool||{'齊藤竣一':true,'武山雄人':true,'大下紀孝':true,'廣瀬公平':false};s.weekSel=s.weekSel||{};s.mode=s.mode||{};s.person=s.person||{};s.names=s.names||{};s.view=s.view||'all';s.scn=s.scn||'3';return s;})();
 function glSave(){try{localStorage.setItem(GL_KEY,JSON.stringify(GL));}catch(e){}}
 function glv(k){const o=GL.vals[k];return o?o:{v:GL_DEF[k].v,st:GL_DEF[k].st};}
 function glSet(k,txt){const t=String(txt).trim();if(t===''){GL.vals[k]={v:null,st:'unset'};}else{const n=Number(t);GL.vals[k]={v:isNaN(n)?t:n,st:'set'};}glSave();const o=GL.vals[k];glShPush(['g',k],o.v,o.st==='unset');render();}
@@ -844,7 +846,7 @@ function glPSet(nm,f,txt){const t=String(txt).trim();const p=glPerson(nm);
 function glPUnset(nm){const p=glPerson(nm);const o=[];GL_PFIELDS.forEach(([f,l])=>{if(p[f]==null)o.push(l);});if(p.offDow==null)o.push('勤務不可の曜日');return o;}
 /* 共有保存：条件は1件ずつ shifthub_conditions（main）へ。未設定は state=unset・value=null。仮置き値は保存しない。 */
 let glShState='none',glShRows={},glShErr='';
-function glShKey(t){return t[0]==='g'?'bt.'+t[1]:t[0]==='p'?'person.'+t[1]+'.'+t[2]:'pool.'+t[1];}
+function glShKey(t){return t[0]==='g'?'bt.'+t[1]:t[0]==='p'?'person.'+t[1]+'.'+t[2]:t[0]==='n'?'name.'+t[1]+'.'+t[2]:'pool.'+t[1];}
 async function glShLoad(){
   if(glShState==='loading'||glShState==='ok')return;
   if(!tokenFor('A')){glShState='noauth';return;}
@@ -855,6 +857,7 @@ async function glShLoad(){
     rows.forEach(r=>{const k=r.key;const set=r.state==='set'&&r.value!=null;
       if(k.indexOf('bt.')===0){const g=k.slice(3);if(GL_DEF[g])GL.vals[g]=set?{v:r.value,st:'set'}:{v:null,st:'unset'};}
       else if(k.indexOf('person.')===0){const a=k.split('.');const f=a.pop();a.shift();const nm=a.join('.');const pp=glPerson(nm);pp[f]=set?r.value:null;}
+      else if(k.indexOf('name.')===0){const a=k.split('.');if(set){GL.names[a[1]]=GL.names[a[1]]||{};GL.names[a[1]][a[2]]={v:r.value,st:'set'};}}
       else if(k.indexOf('pool.')===0){if(set)GL.pool[k.slice(5)]=!!r.value;}});
     glSave();glShState='ok';glShErr='';
   }catch(e){glShState='err';glShErr=String(e.message||e);}
@@ -877,7 +880,9 @@ function jstToday(){return new Date(Date.now()+9*3600e3).toISOString().slice(0,1
 function dkey(ym,d){return ym+'-'+String(d).padStart(2,'0');}
 function addDays(dt,n){return new Date(+new Date(dt+'T00:00:00Z')+n*864e5).toISOString().slice(0,10);}
 function tnum(t){if(!t)return null;const a=String(t).split(':');return (+a[0])+(+a[1]||0)/60;}
-function glPersonRow(sk,agg){const out=[];(staffByStore[sk]||[]).forEach(s=>{if(aggKey(s.name)===agg){const r=(masterByStore[sk]||{})[s.name];if(r)out.push(r);}});return out;}
+function glMapName(sk,agg){const o=(GL.names&&GL.names[agg]&&GL.names[agg][sk])||(GL_MAPDEF[agg]&&GL_MAPDEF[agg][sk]?{v:GL_MAPDEF[agg][sk],st:'prov'}:null);return o&&o.v?o:null;}
+function glIsP(sk,s,agg){if(aggKey(s.name)===agg)return true;const m=glMapName(sk,agg);return !!(m&&s.name===m.v);}
+function glPersonRow(sk,agg){const out=[];(staffByStore[sk]||[]).forEach(s=>{if(glIsP(sk,s,agg)){const r=(masterByStore[sk]||{})[s.name];if(r)out.push(r);}});return out;}
 function glCell(sk,agg,dt){for(const r of glPersonRow(sk,agg)){if(r[dt]&&r[dt].symbol)return r[dt];}return null;}
 function glPT(){return (staffByStore.bt||[]).filter(s=>s.type==='アルバイト'&&!isStaffHidden('bt',s.name));}
 function offWin(c){const m=c&&c.memo&&/希:(\d\d:\d\d)-(\d\d:\d\d)/.exec(c.memo);return m?[tnum(m[1]),tnum(m[2])]:null;}
@@ -914,7 +919,7 @@ function glHomeImpact(nm,dates){
     if(c.symbol==='公'||c.symbol==='希'||c.symbol==='有'){out.rest.push({dt,sk,sym:c.symbol});return;}
     if(c.symbol!=='●')return;
     // 元の店の、その日の他の出勤者数
-    let others=0;(staffByStore[sk]||[]).forEach(s=>{if(aggKey(s.name)===nm||isStaffHidden(sk,s.name))return;const x=((masterByStore[sk]||{})[s.name]||{})[dt];if(x&&x.symbol==='●')others++;});
+    let others=0;(staffByStore[sk]||[]).forEach(s=>{if(glIsP(sk,s,nm)||isStaffHidden(sk,s.name))return;const x=((masterByStore[sk]||{})[s.name]||{})[dt];if(x&&x.symbol==='●')others++;});
     const need=glv('home_need_'+sk).v;const lack=need!=null?others<need:others<1; // 必要人数が未設定の間は「無人にならないか」だけを見る
     if(lack)out.gaps++;if(!c.plan)out.confirmed++;
     out.changes.push({dt,sk,confirmed:!c.plan,others,lack,needSet:need!=null});});});
@@ -1059,20 +1064,31 @@ function glEffect(k){return {trip_cost:'出張費は費用に含めていませ�
 /* ===== 比較案の保存・採用（ハブ内だけ）／変更一覧と反映前の確認（読取のみ）。出勤簿へ書く「確定反映」は別操作で、審査通過まで未提供 ===== */
 const GL_TBL={bt:['B','bt_shifts','バイト高松'],nha:['A','nha_shifts','那覇'],spk:['A','shifts','札幌']};
 let glScnList=[],glScnState='none',glScnErr='',glPre=null;
-function glRawName(sk,agg){const x=(staffByStore[sk]||[]).find(s=>aggKey(s.name)===agg);return x?(x.raw||x.name):null;}
+function glRawName(sk,agg){const x=(staffByStore[sk]||[]).find(s=>glIsP(sk,s,agg));return x?(x.raw||x.name):null;}
 function glSnap(c){return c&&c.symbol?{sym:c.symbol,memo:c.memo||'',st:c.status||'',a:String(c.start||'').slice(0,5),e:String(c.end||'').slice(0,5)}:null;}
-// 案から「出勤簿に入れる変更」の一覧を作る（本日以降・グループ＝GL1ブロックの高松側＋元の店側）
+// 案から「出勤簿に入れる変更」の差分だけを作る。すでに案どおりの行（変更不要）は入れない。
+// op: insert=空きセルへ追加／update=元の店の ●→出（変更前の値が全部一致する時だけ）。それ以外（既存の別の予定がある等）は blocked
 function glBuildChanges(sc){
-  const run=glRun(sc,glMonths());const ch=[];
+  const run=glRun(sc,glMonths());const ch=[];const st={noop:0,unsetPerson:0,blocked:0};
+  const push=c=>{
+    if(c.before&&c.before.sym===c.sym){st.noop++;return;}                 // すでに同じ予定＝書かない
+    if(!c.before)c.op='insert';
+    else if(c.sym==='出'&&c.before.sym==='●'&&c.before.memo===''&&c.before.st==='確定')c.op='update';
+    else{c.op='blocked';st.blocked++;c.why+='（既に別の予定があるため自動では変えません）';}
+    ch.push(c);};
   Object.values(run.res).forEach(R=>{
-    R.dayList.forEach(d=>d.props.forEach(pr=>ch.push({g:'pt:'+d.dt+':'+pr.nm,store:'bt',date:d.dt,name:pr.raw||pr.nm,sym:'●',a:pr.a,e:pr.e,before:glSnap(((masterByStore.bt||{})[pr.nm]||{})[d.dt]),why:'人手不足の日の暫定バイト'})));
+    R.dayList.forEach(d=>d.props.forEach(pr=>{
+      if(glPUnset(pr.nm).length){st.unsetPerson++;return;}                // 勤務条件が未設定の人の暫定案は反映対象にしない
+      const a=String(pr.a).padStart(2,'0')+':00',e=String(pr.e).padStart(2,'0')+':00';
+      push({g:'pt:'+d.dt+':'+pr.nm,store:'bt',date:d.dt,name:pr.raw||pr.nm,sym:'●',a:a,e:e,before:glSnap(((masterByStore.bt||{})[pr.nm]||{})[d.dt]),why:'人手不足の日のバイト'});}));
     R.blocks.forEach(b=>{if(!b.isGL||!b.who)return;const g='gl:'+b.ym+':'+b.bi;const nm=b.who;
-      const btRaw=glRawName('bt',nm);
-      b.dates.forEach(dt=>{ch.push({g,store:'bt',date:dt,name:btRaw||nm,unresolved:!btRaw,sym:'●',a:null,e:null,before:glSnap(glCell('bt',nm,dt)),why:'GL応援（'+nm+'）'+(btRaw?'':'：高松の名簿に名前がないため反映できません')});});
-      if(b.imp)b.imp.changes.forEach(x=>{const raw=glRawName(x.sk,nm);const c=glCell(x.sk,nm,x.dt);ch.push({g,store:x.sk,date:x.dt,name:raw||nm,unresolved:!raw,sym:'出',a:null,e:null,before:glSnap(c),why:'GL応援のため元の店の出勤を外す（'+(x.confirmed?'確定済み':'未確定')+'）'});});
+      const btRaw=glRawName('bt',nm);const mp=glMapName('bt',nm);
+      b.dates.forEach(dt=>push({g,store:'bt',date:dt,name:btRaw||nm,unresolved:!btRaw,nameSt:(mp&&mp.st)||'set',sym:'●',a:'',e:'',before:glSnap(glCell('bt',nm,dt)),why:'GL応援（'+nm+'）'+(btRaw?'':'：高松の名簿に名前がありません')}));
+      if(b.imp)b.imp.changes.forEach(x=>{const raw=glRawName(x.sk,nm);const mp2=glMapName(x.sk,nm);const hasSame=(staffByStore[x.sk]||[]).some(s=>aggKey(s.name)===nm);
+        push({g,store:x.sk,date:x.dt,name:raw||nm,unresolved:!raw,nameSt:hasSame?'set':((mp2&&mp2.st)||'prov'),sym:'出',a:'',e:'',before:glSnap(glCell(x.sk,nm,x.dt)),why:'GL応援のため元の店の出勤を外す（'+(x.confirmed?'確定済み':'未確定')+'）'});});
     });
   });
-  return ch;
+  ch.stats=st;return ch;
 }
 async function glScnLoad(){
   if(glScnState==='loading')return;if(!tokenFor('A')){glScnState='noauth';return;}
@@ -1087,7 +1103,7 @@ async function glScnSave(){
   const sc=GL.scn;const conds={};Object.keys(GL_DEF).forEach(k=>{const o=glv(k);conds[k]={state:o.st==='prov'?'provisional':o.st,value:o.v};});
   const run=glRun(sc,glMonths());const s=glSum(run,'all');const ch=glBuildChanges(sc);
   const body={name:nm,conditions:{base:conds,person:GL.person,pool:GL.pool,scn:sc,mode:GL.mode[sc]||'rec',weekSel:GL.weekSel[sc]||{}},
-    result:{status:'draft',savedAt:new Date().toISOString(),scn:sc,summary:{days:s.days,judged:s.judged,prov:s.prov,glDays:s.glDays,cost:Math.round(run.res?Object.values(run.res).reduce((a,r)=>a+r.cost,0):0),estimate:true},changes:ch}};
+    result:{status:'draft',savedAt:new Date().toISOString(),scn:sc,summary:{days:s.days,judged:s.judged,prov:s.prov,glDays:s.glDays,cost:Math.round(run.res?Object.values(run.res).reduce((a,r)=>a+r.cost,0):0),estimate:true},changes:ch,stats:ch.stats}};
   try{await sbPost('A','shifthub_scenarios',body);toast('比較案を保存しました（出勤簿は変えていません）');glScnState='none';glScnLoad();}
   catch(e){toast('保存に失敗しました：'+e.message);}
 }
@@ -1098,33 +1114,106 @@ async function glScnAdopt(id){
     toast('採用しました（ハブ内のみ・出勤簿は変えていません）');glScnState='none';glScnLoad();}catch(e){toast('失敗：'+e.message);}
 }
 // 反映前の確認：3店のマスターを今あらためて読み、案を作った時と変わった行は「競合」として外す。ここでは何も書かない
+async function glFetchCur(ch){
+  const by={};ch.forEach(c=>{(by[c.store]=by[c.store]||[]).push(c);});const cur={};
+  for(const sk of Object.keys(by)){const [pj,tb]=GL_TBL[sk];const ds=by[sk].map(c=>c.date).sort();
+    if(pj==='B')await ensureFreshB();
+    const rows=await sbGetAll(pj,tb+'?select=date,staff_name,symbol,memo,status,start_time,end_time&date=gte.'+ds[0]+'&date=lte.'+ds[ds.length-1]+'&order=date');
+    cur[sk]={};rows.forEach(x=>{cur[sk][x.date+'|'+x.staff_name]=x;});}
+  return cur;}
+function glSame(x,b){return (x.symbol||((x.start_time&&x.end_time)?'●':''))===b.sym&&(x.memo||'')===b.memo&&(x.status||'')===b.st&&String(x.start_time||'').slice(0,5)===b.a&&String(x.end_time||'').slice(0,5)===b.e;}
+function glJudge(ch,cur){
+  const out=ch.map(c=>{const x=(cur[c.store]||{})[c.date+'|'+c.name];let st='ok',msg='';
+    if(c.op==='blocked'){st='ng';msg='既存の予定があるため自動では変えません';}
+    else if(c.unresolved){st='ng';msg='名前が名簿にありません';}
+    else if(c.nameSt==='prov'){st='ng';msg='同一人物の対応付けが未確定です';}
+    else if(c.date<jstToday()){st='ng';msg='過去の日付';}
+    else if(c.op==='insert'){ if(x){st='ng';msg='案を作った後に入力されています（'+(x.symbol||'空')+'）';} }
+    else if(!x||!glSame(x,c.before)){st='ng';msg='案を作った後に変更されています'+(x?'（今は '+(x.symbol||'空')+'）':'（行が消えています）');}
+    return Object.assign({},c,{pst:st,msg});});
+  const bad={};out.forEach(o=>{if(o.pst==='ng')bad[o.g]=1;});
+  out.forEach(o=>{if(o.pst==='ok'&&bad[o.g]){o.pst='hold';o.msg='同じ応援の他の行が反映できないため保留';}});
+  return out;}
 async function glPreview(id){
   const r=glScnList.find(x=>x.id===id);if(!r)return;const ch=(r.result&&r.result.changes)||[];
-  glPre={id,name:r.name,state:'loading',rows:[]};render();
-  try{
-    const by={};ch.forEach(c=>{(by[c.store]=by[c.store]||[]).push(c);});
-    const cur={};
-    for(const sk of Object.keys(by)){const [pj,tb]=GL_TBL[sk];const ds=by[sk].map(c=>c.date).sort();
-      const rows=await sbGetAll(pj,tb+'?select=date,staff_name,symbol,memo,status,start_time,end_time&date=gte.'+ds[0]+'&date=lte.'+ds[ds.length-1]+'&order=date');
-      cur[sk]={};rows.forEach(x=>{cur[sk][x.date+'|'+x.staff_name]=x;});}
-    const out=ch.map(c=>{const x=(cur[c.store]||{})[c.date+'|'+c.name];let st='ok',msg='';
-      if(c.unresolved){st='ng';msg='名前が名簿にありません';}
-      else if(c.date<jstToday()){st='ng';msg='過去の日付';}
-      else if(!c.before){ if(x){st='ng';msg='案を作った後に入力されています（'+(x.symbol||'空')+'）';} }
-      else{ if(!x||(x.symbol||((x.start_time&&x.end_time)?'●':''))!==c.before.sym||(x.memo||'')!==c.before.memo||(x.status||'')!==c.before.st||String(x.start_time||'').slice(0,5)!==c.before.a||String(x.end_time||'').slice(0,5)!==c.before.e){st='ng';msg='案を作った後に変更されています'+(x?'（今は '+(x.symbol||'空')+'）':'（行が消えています）');} }
-      return Object.assign({},c,{pst:st,msg});});
-    // グループ単位：1行でも反映できなければ、そのグループ全体を反映しない
-    const bad={};out.forEach(o=>{if(o.pst==='ng')bad[o.g]=1;});
-    out.forEach(o=>{if(o.pst==='ok'&&bad[o.g]){o.pst='hold';o.msg='同じ応援の他の行が反映できないため保留';}});
-    glPre={id,name:r.name,state:'ok',rows:out,at:new Date().toISOString()};
-  }catch(e){glPre={id,name:r.name,state:'err',rows:[],msg:String(e.message||e)};}
+  const rep0=(glPre&&glPre.id===id)?glPre.report:undefined;glPre={id,name:r.name,state:'loading',rows:[]};render();
+  try{const cur=await glFetchCur(ch);glPre={id,name:r.name,state:'ok',rows:glJudge(ch,cur),at:new Date().toISOString(),report:rep0};}
+  catch(e){glPre={id,name:r.name,state:'err',rows:[],msg:String(e.message||e)};}
   render();
 }
+function glMapConfirm(agg,sk){const m=glMapName(sk,agg);if(!m)return;GL.names[agg]=GL.names[agg]||{};GL.names[agg][sk]={v:m.v,st:'set'};glSave();glShPush(['n',agg,sk],m.v,false);render();}
+function glMapHtml(){
+  const rows=[];Object.keys(GL_NAMES).forEach(agg=>['nha','spk','bt'].forEach(sk=>{const x=(staffByStore[sk]||[]).find(s=>glIsP(sk,s,agg));if(!x)return;
+    const nrows=Object.keys(((masterByStore[sk]||{})[x.name])||{}).length;
+    rows.push('<tr><td>'+esc(agg)+'</td><td>'+GL_TBL[sk][2]+'</td><td>'+esc(x.raw||x.name)+'</td><td class="s">出勤簿の入力日数 '+nrows+'</td></tr>');}));
+  return '<div class="s" style="margin:6px 0"><b>同一人物の照合結果</b>（書込む時は、この「店ごとの登録名」で書きます。新しい人は作りません）</div><table class="glt"><tr><th>人</th><th>店</th><th>その店での登録名</th><th>出勤簿</th></tr>'+rows.join('')+'</table>';
+}
+/* ===== 確定して出勤簿へ反映（別操作）。GL_REFLECT_ENABLED=false の間は動かない。審査条件の一覧＝docs/shifthub_reflect_checklist.md ===== */
+let GL_REFLECT_ENABLED=false;
+const GL_ACTOR='shift-hub';
+function glMemo(id,g){return (g.indexOf('gl:')===0?'高松応援 #':'高松シフト案 #')+id+'-'+g.replace(/^(gl|pt):/,'');}
+async function glReq(proj,method,path,body){
+  if(proj==='B')await ensureFreshB();
+  const r=await fetch(PROJ[proj].url+'/rest/v1/'+path,{method,headers:Object.assign({},hdr(proj),{'Prefer':'return=representation','x-hdm-actor':GL_ACTOR}),body:body?JSON.stringify(body):undefined});
+  const t=await r.text();let j=null;try{j=JSON.parse(t);}catch(e){}
+  return {ok:r.ok,status:r.status,json:j};}
+const glE=(k,v)=>k+'=eq.'+(v==null||v===''?'':encodeURIComponent(v));
+// 1行ぶんの「いまの値が全部これと同じ時だけ」条件
+function glKeyQ(o,c,symbol,memo,status,a,e){return glE('date',o.date)+'&'+glE('staff_name',o.name)+'&'+glE('symbol',symbol)+'&'+glE('memo',memo)+'&'+glE('status',status)+'&'+glE('start_time',a)+'&'+glE('end_time',e);}
+// 順方向：insert は素の POST（同じ日・人が既にあれば409＝競合）。update は変更前の値が全部一致する時だけ
+async function glApplyRow(o,marker){
+  const [pj,tb]=GL_TBL[o.store];
+  if(o.op==='insert'){const x=await glReq(pj,'POST',tb,{date:o.date,staff_name:o.name,symbol:o.sym,start_time:o.a||'',end_time:o.e||'',memo:marker,status:'確定'});
+    return x.ok&&x.json&&x.json.length===1?{ok:true}:{ok:false,why:'追加できません（HTTP '+x.status+'）'};}
+  if(o.op==='update'){const b=o.before;const x=await glReq(pj,'PATCH',tb+'?'+glKeyQ(o,0,b.sym,b.memo,b.st,b.a,b.e),{symbol:o.sym,memo:marker});
+    return x.ok&&x.json&&x.json.length===1?{ok:true}:{ok:false,why:'変更できません（HTTP '+x.status+'・途中で変更された可能性）'};}
+  return {ok:false,why:'対象外の操作'};}
+// 逆方向（補償・戻し）：このハブが書いた値のままの行だけ戻す。人が後から変えた行は触らない
+async function glUndoRow(o,marker){
+  const [pj,tb]=GL_TBL[o.store];if(o.date<jstToday())return {ok:true,left:'過去の日付のため触らない'};
+  if(o.op==='insert'){const x=await glReq(pj,'DELETE',tb+'?'+glKeyQ(o,0,o.sym,marker,'確定',o.a||'',o.e||''));
+    if(!x.ok)return {ok:false,why:'戻せません（HTTP '+x.status+'）'};return x.json&&x.json.length===1?{ok:true}:{ok:true,left:'その後に変更されていたため触らない'};}
+  if(o.op==='update'){const b=o.before;const x=await glReq(pj,'PATCH',tb+'?'+glKeyQ(o,0,o.sym,marker,b.st,b.a,b.e),{symbol:b.sym,memo:b.memo});
+    if(!x.ok)return {ok:false,why:'戻せません（HTTP '+x.status+'）'};return x.json&&x.json.length===1?{ok:true}:{ok:true,left:'その後に変更されていたため触らない'};}
+  return {ok:true};}
+// 反映の経過を比較案の記録に残す（途中で止まっても、何を書いたかが残る）
+async function glRec(id,g,obj){
+  const r=glScnList.find(x=>x.id===id);const res=Object.assign({},r.result);res.reflect=Object.assign({},res.reflect||{});res.reflect[g]=obj;
+  const x=await fetch(PROJ.A.url+'/rest/v1/shifthub_scenarios?id=eq.'+id,{method:'PATCH',headers:hdr('A'),body:JSON.stringify({result:res})});
+  if(!x.ok)throw new Error('経過を記録できません（HTTP '+x.status+'）');r.result=res;}
+async function glUndoGroup(id,g,why){
+  const r=glScnList.find(x=>x.id===id);const rec=r.result.reflect[g];const marker=rec.marker;const notes=[];
+  for(const o of rec.rows.filter(o=>o.done&&!o.undone).slice().reverse()){
+    const u=await glUndoRow(o,marker);if(u.ok){o.undone=true;if(u.left){o.left=u.left;notes.push(o.date+' '+o.name+'：'+u.left);}}else{notes.push(o.date+' '+o.name+'：'+u.why);}}
+  rec.state=rec.rows.every(o=>!o.done||(o.undone&&!o.left))?'rolledback':'partial';rec.why=why||rec.why;rec.notes=notes;
+  await glRec(id,g,rec);return rec;}
+async function glReflect(id){
+  if(!GL_REFLECT_ENABLED){toast('出勤簿への反映はまだ有効になっていません');return;}
+  if(!tokenFor('A')){toast('那覇・札幌にログインしてください');return;}
+  await ensureFreshB();if(!tokenFor('B')){toast('高松にログインしてください');return;}
+  const r=glScnList.find(x=>x.id===id);if(!r)return;const ch=(r.result&&r.result.changes)||[];
+  const cur=await glFetchCur(ch);const rows=glJudge(ch,cur);                     // 書く直前にもう一度3店を読み直す
+  const gs={};rows.forEach(o=>{(gs[o.g]=gs[o.g]||[]).push(o);});const rep=[];
+  for(const g of Object.keys(gs).sort()){
+    const list=gs[g];const prev=(r.result.reflect||{})[g];
+    if(prev&&(prev.state==='done'||prev.state==='inprogress')){rep.push({g,st:prev.state==='done'?'済み':'前回の途中分あり（先に補償）'});continue;}
+    if(list.some(o=>o.pst!=='ok')){rep.push({g,st:'競合・保留のため反映せず',n:list.filter(o=>o.pst!=='ok').length});continue;}
+    const marker=glMemo(id,g);
+    const order=list.slice().sort((a,b)=>(a.store==='bt'?0:1)-(b.store==='bt'?0:1)||a.date.localeCompare(b.date));   // 高松 → 元の店
+    const rec={state:'inprogress',marker,at:new Date().toISOString(),rows:order.map(o=>({store:o.store,date:o.date,name:o.name,op:o.op,sym:o.sym,a:o.a,e:o.e,before:o.before,done:false}))};
+    try{await glRec(id,g,rec);}catch(e){rep.push({g,st:'記録できないため書かず：'+e.message});continue;}
+    let fail=null;
+    for(const o of rec.rows){const x=await glApplyRow(o,marker);if(!x.ok){fail=x.why;break;}o.done=true;try{await glRec(id,g,rec);}catch(e){fail='経過を記録できません';break;}}
+    if(fail){const u=await glUndoGroup(id,g,'失敗：'+fail);rep.push({g,st:'途中で失敗→戻しました：'+fail,rec:u});}
+    else{rec.state='done';rec.doneAt=new Date().toISOString();await glRec(id,g,rec);rep.push({g,st:'反映しました',n:rec.rows.length});}
+  }
+  glPre=Object.assign({},glPre||{},{id,report:rep});await glPreview(id);}
+async function glUndoDone(id,g){if(!GL_REFLECT_ENABLED)return;await glUndoGroup(id,g,'戻しました');await glPreview(id);}
 function glScnHtml(){
   if(glScnState==='none')glScnLoad();
   const lst=glScnState==='noauth'?'<div class="s">ログインすると保存した比較案が出ます。</div>':glScnState==='err'?'<div class="s" style="color:#b91c1c">読込失敗：'+esc(glScnErr)+'</div>':glScnState!=='ok'?'<div class="s">読込中…</div>':
    (glScnList.length?'<table class="glt"><tr><th>名前</th><th>保存日時</th><th>状態</th><th>変更行数</th><th></th></tr>'+glScnList.map(r=>{const rs=r.result||{};const t=new Date(+new Date(r.created_at)+9*3600e3).toISOString().slice(5,16).replace('T',' ');
-     return '<tr><td>'+esc(r.name)+'</td><td>'+t+'</td><td>'+(rs.status==='adopted'?'<b style="color:#15803d">採用（ハブ内）</b>':'下書き')+'</td><td>'+((rs.changes||[]).length)+'</td><td>'+(rs.status==='adopted'?'':'<button class="btn" onclick="glScnAdopt('+r.id+')">この案を採用</button> ')+'<button class="btn btn-ghost" onclick="glPreview('+r.id+')">反映前の確認</button></td></tr>';}).join('')+'</table>':'<div class="s">保存した比較案はまだありません。</div>');
+     return '<tr><td>'+esc(r.name)+'</td><td>'+t+'</td><td>'+(rs.status==='adopted'?'<b style="color:#15803d">採用（ハブ内）</b>':'下書き')+'</td><td>'+((rs.changes||[]).length)+(rs.stats?'<div class="s">変更不要 '+rs.stats.noop+'・条件未設定で除外 '+rs.stats.unsetPerson+'</div>':'')+'</td><td>'+(rs.status==='adopted'?'':'<button class="btn" onclick="glScnAdopt('+r.id+')">この案を採用</button> ')+'<button class="btn btn-ghost" onclick="glPreview('+r.id+')">反映前の確認</button></td></tr>';}).join('')+'</table>':'<div class="s">保存した比較案はまだありません。</div>');
   let pv='';
   if(glPre){
     if(glPre.state==='loading')pv='<div class="s">3店の出勤簿を今の状態で読み直しています…</div>';
@@ -1132,10 +1221,12 @@ function glScnHtml(){
     else{const n={ok:0,ng:0,hold:0};glPre.rows.forEach(o=>n[o.pst]++);
       const jt=ymd=>ymd.slice(5).replace('-','/');
       pv='<div style="margin-top:8px"><b>「'+esc(glPre.name)+'」の反映前の確認</b>　<span class="s">今あらためて各店の出勤簿を読んだ結果です。</span><br>反映できる <b style="color:#15803d">'+n.ok+'</b>行／競合 <b style="color:#b91c1c">'+n.ng+'</b>行／保留 <b style="color:#b45309">'+n.hold+'</b>行　<span class="s">競合・保留の行は上書きしません。</span>'+
-      '<table class="glt"><tr><th>店</th><th>日</th><th>人</th><th>変更前→変更後</th><th>理由</th><th>状態</th></tr>'+glPre.rows.map(o=>'<tr><td>'+GL_TBL[o.store][2]+'</td><td>'+jt(o.date)+'</td><td>'+esc(o.name)+'</td><td>'+(o.before?esc(o.before.sym):'空')+' → <b>'+o.sym+'</b>'+(o.a!=null?' '+o.a+'-'+o.e+'時':'')+'</td><td class="s">'+esc(o.why)+'</td><td>'+(o.pst==='ok'?'反映できる':'<span style="color:'+(o.pst==='ng'?'#b91c1c':'#b45309')+'">'+esc(o.msg)+'</span>')+'</td></tr>').join('')+'</table>'+
-      '<div class="s" style="margin-top:4px">「確定して出勤簿へ反映」はまだ使えません（書込の審査が終わるまで）。この画面では出勤簿は一切書き換えません。</div></div>';}
+      '<table class="glt"><tr><th>店</th><th>日</th><th>人</th><th>変更前→変更後</th><th>理由</th><th>状態</th></tr>'+glPre.rows.map(o=>'<tr><td>'+GL_TBL[o.store][2]+'</td><td>'+jt(o.date)+'</td><td>'+esc(o.name)+'</td><td>'+(o.op==='update'?'変更 ':'追加 ')+(o.before?esc(o.before.sym):'空')+' → <b>'+o.sym+'</b>'+(o.a!=null?' '+o.a+'-'+o.e+'時':'')+'</td><td class="s">'+esc(o.why)+'</td><td>'+(o.pst==='ok'?'反映できる':'<span style="color:'+(o.pst==='ng'?'#b91c1c':'#b45309')+'">'+esc(o.msg)+'</span>')+'</td></tr>').join('')+'</table>'+
+      (GL_REFLECT_ENABLED?'<div style="margin-top:6px"><button class="btn" style="background:#b91c1c;color:#fff" onclick="if(confirm(\'反映できる行だけを各店の出勤簿に書きます。よろしいですか？\'))glReflect('+glPre.id+')">確定して出勤簿へ反映（反映できる'+n.ok+'行）</button></div>':'<div class="s" style="margin-top:4px">「確定して出勤簿へ反映」はまだ使えません（書込の審査・確認が終わるまで）。この画面では出勤簿は一切書き換えません。</div>')+
+      (glPre.report?'<div style="margin-top:6px"><b>反映の結果</b><ul class="glul">'+glPre.report.map(x=>'<li>'+esc(x.g)+'：'+esc(x.st)+(x.n?'（'+x.n+'行）':'')+'</li>').join('')+'</ul></div>':'')+
+      (()=>{const rf=((glScnList.find(x=>x.id===glPre.id)||{}).result||{}).reflect||{};const ks=Object.keys(rf);return ks.length?'<div style="margin-top:6px"><b>反映した記録</b><table class="glt"><tr><th>グループ</th><th>状態</th><th>行数</th><th></th></tr>'+ks.map(k=>'<tr><td>'+esc(k)+'</td><td>'+({done:'反映済み',inprogress:'途中で止まっています（先に戻してください）',rolledback:'戻しました',partial:'一部だけ戻しました（現場で変更された行は触っていません）'}[rf[k].state]||rf[k].state)+(rf[k].notes&&rf[k].notes.length?'<div class="s">'+rf[k].notes.map(esc).join('<br>')+'</div>':'')+'</td><td>'+rf[k].rows.length+'</td><td>'+((rf[k].state==='done'||rf[k].state==='inprogress'||rf[k].state==='partial')&&GL_REFLECT_ENABLED?'<button class="btn btn-ghost" onclick="glUndoDone('+glPre.id+',\''+k+'\')">この反映を戻す</button>':'')+'</td></tr>').join('')+'</table><div class="s">戻す時は、このハブが書いた値のままの行だけを戻します（追加した行は削除）。戻した後、高松の勤怠に自動で下書きができていた場合は、人が消してください。</div></div>':'';})()+'</div>';}
   }
-  return '<div class="glbox"><b>比較案の保存と採用</b>　<button class="btn" onclick="glScnSave()">いまの比較（'+(GL_SCN.find(x=>x[0]===GL.scn)||['','' ])[1]+'）を保存</button><div class="s">保存・採用はこのハブの中だけです。各店の出勤簿・本人の画面・勤怠・給与には何も影響しません。出勤簿へ入れるのは、別操作の「確定して出勤簿へ反映」だけです。</div>'+lst+pv+'</div>';
+  return '<div class="glbox">'+glMapHtml()+'<b>比較案の保存と採用</b>　<button class="btn" onclick="glScnSave()">いまの比較（'+(GL_SCN.find(x=>x[0]===GL.scn)||['','' ])[1]+'）を保存</button><div class="s">保存・採用はこのハブの中だけです。各店の出勤簿・本人の画面・勤怠・給与には何も影響しません。出勤簿へ入れるのは、別操作の「確定して出勤簿へ反映」だけです。</div>'+lst+pv+'</div>';
 }
 function glHtml(){
   const months=glMonths();const scns=GL_SCN;
