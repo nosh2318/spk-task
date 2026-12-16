@@ -377,7 +377,7 @@ async function loadStore(st){
     staff.sort((a,b)=>{const r=_rank(a.type)-_rank(b.type);return r!==0?r:((+a.sort_order||0)-(+b.sort_order||0));});
   }
   {const seen=new Set();staff=staff.filter(s=>{const c=cn(s.name);if(seen.has(c))return false;seen.add(c);return true;});}
-  staffByStore[st.key]=staff.map(s=>({name:cn(s.name),raw:s.name,type:s.type||'',wage:+(s.hourly_wage||0),trans:+(s.transport_cost||0),monthly:+(s.monthly_salary||0),color:s.color||'#94a3b8'}));
+  staffByStore[st.key]=staff.map(s=>({name:cn(s.name),raw:s.name,id:s.id,active:s.active!==false,type:s.type||'',wage:+(s.hourly_wage||0),trans:+(s.transport_cost||0),monthly:+(s.monthly_salary||0),color:s.color||'#94a3b8'}));
   // 日別時給（fallback計算用。nhaのみ wage_history テーブルあり）
   wageHistByStore[st.key]=[];
   if(st.wageTbl){try{wageHistByStore[st.key]=await sbGet(st.proj,st.wageTbl+'?select=staff_name,effective_date,hourly_wage')||[];}catch(e){wageHistByStore[st.key]=[];}}
@@ -881,7 +881,8 @@ function dkey(ym,d){return ym+'-'+String(d).padStart(2,'0');}
 function addDays(dt,n){return new Date(+new Date(dt+'T00:00:00Z')+n*864e5).toISOString().slice(0,10);}
 function tnum(t){if(!t)return null;const a=String(t).split(':');return (+a[0])+(+a[1]||0)/60;}
 function glMapName(sk,agg){const o=(GL.names&&GL.names[agg]&&GL.names[agg][sk])||(GL_MAPDEF[agg]&&GL_MAPDEF[agg][sk]?{v:GL_MAPDEF[agg][sk],st:'prov'}:null);return o&&o.v?o:null;}
-function glIsP(sk,s,agg){if(aggKey(s.name)===agg)return true;const m=glMapName(sk,agg);return !!(m&&s.name===m.v);}
+function glReg(sk,agg){const o=GL.names&&GL.names[agg]&&GL.names[agg][sk];return o&&o.st==='set'&&o.v?o.v:null;}
+function glIsP(sk,s,agg){const r=glReg(sk,agg);if(r)return s.raw===r||s.name===r;if(aggKey(s.name)===agg)return true;const m=glMapName(sk,agg);return !!(m&&(s.name===m.v||s.raw===m.v));}
 function glPersonRow(sk,agg){const out=[];(staffByStore[sk]||[]).forEach(s=>{if(glIsP(sk,s,agg)){const r=(masterByStore[sk]||{})[s.name];if(r)out.push(r);}});return out;}
 function glCell(sk,agg,dt){for(const r of glPersonRow(sk,agg)){if(r[dt]&&r[dt].symbol)return r[dt];}return null;}
 function glPT(){return (staffByStore.bt||[]).filter(s=>s.type==='アルバイト'&&!isStaffHidden('bt',s.name));}
@@ -1083,9 +1084,9 @@ function glBuildChanges(sc){
       push({g:'pt:'+d.dt+':'+pr.nm,store:'bt',date:d.dt,name:pr.raw||pr.nm,sym:'●',a:a,e:e,before:glSnap(((masterByStore.bt||{})[pr.nm]||{})[d.dt]),why:'人手不足の日のバイト'});}));
     R.blocks.forEach(b=>{if(!b.isGL||!b.who)return;const g='gl:'+b.ym+':'+b.bi;const nm=b.who;
       const btRaw=glRawName('bt',nm);const mp=glMapName('bt',nm);
-      b.dates.forEach(dt=>push({g,store:'bt',date:dt,name:btRaw||nm,unresolved:!btRaw,nameSt:(mp&&mp.st)||'set',sym:'●',a:'',e:'',before:glSnap(glCell('bt',nm,dt)),why:'GL応援（'+nm+'）'+(btRaw?'':'：高松の名簿に名前がありません')}));
+      b.dates.forEach(dt=>push({g,store:'bt',date:dt,name:btRaw||nm,unresolved:!btRaw,nameSt:glReg('bt',nm)?'set':'prov',sym:'●',a:'',e:'',before:glSnap(glCell('bt',nm,dt)),why:'GL応援（'+nm+'）'+(btRaw?'':'：高松の名簿に名前がありません')}));
       if(b.imp)b.imp.changes.forEach(x=>{const raw=glRawName(x.sk,nm);const mp2=glMapName(x.sk,nm);const hasSame=(staffByStore[x.sk]||[]).some(s=>aggKey(s.name)===nm);
-        push({g,store:x.sk,date:x.dt,name:raw||nm,unresolved:!raw,nameSt:hasSame?'set':((mp2&&mp2.st)||'prov'),sym:'出',a:'',e:'',before:glSnap(glCell(x.sk,nm,x.dt)),why:'GL応援のため元の店の出勤を外す（'+(x.confirmed?'確定済み':'未確定')+'）'});});
+        push({g,store:x.sk,date:x.dt,name:raw||nm,unresolved:!raw,nameSt:glReg(x.sk,nm)?'set':'prov',sym:'出',a:'',e:'',before:glSnap(glCell(x.sk,nm,x.dt)),why:'GL応援のため元の店の出勤を外す（'+(x.confirmed?'確定済み':'未確定')+'）'});});
     });
   });
   ch.stats=st;return ch;
@@ -1138,15 +1139,17 @@ async function glPreview(id){
   const r=glScnList.find(x=>x.id===id);if(!r)return;const ch=(r.result&&r.result.changes)||[];
   const rep0=(glPre&&glPre.id===id)?glPre.report:undefined;glPre={id,name:r.name,state:'loading',rows:[]};render();
   try{const cur=await glFetchCur(ch);glPre={id,name:r.name,state:'ok',rows:glJudge(ch,cur),at:new Date().toISOString(),report:rep0};}
-  catch(e){glPre={id,name:r.name,state:'err',rows:[],msg:String(e.message||e)};}
+  catch(e){glPre={id,name:r.name,state:'err',rows:[],msg:String(e.message||e),report:rep0};}
   render();
 }
 function glMapConfirm(agg,sk){const m=glMapName(sk,agg);if(!m)return;GL.names[agg]=GL.names[agg]||{};GL.names[agg][sk]={v:m.v,st:'set'};glSave();glShPush(['n',agg,sk],m.v,false);render();}
 function glMapHtml(){
-  const rows=[];Object.keys(GL_NAMES).forEach(agg=>['nha','spk','bt'].forEach(sk=>{const x=(staffByStore[sk]||[]).find(s=>glIsP(sk,s,agg));if(!x)return;
+  const rows=[];let un=0;Object.keys(GL_NAMES).forEach(agg=>['nha','spk','bt'].forEach(sk=>{const x=(staffByStore[sk]||[]).find(s=>aggKey(s.name)===agg||glIsP(sk,s,agg));
+    if(!x){rows.push('<tr><td>'+esc(agg)+'</td><td>'+GL_TBL[sk][2]+'</td><td class="s">名簿にいません</td><td></td><td></td></tr>');return;}
+    const reg=glReg(sk,agg);if(!reg)un++;
     const nrows=Object.keys(((masterByStore[sk]||{})[x.name])||{}).length;
-    rows.push('<tr><td>'+esc(agg)+'</td><td>'+GL_TBL[sk][2]+'</td><td>'+esc(x.raw||x.name)+'</td><td class="s">出勤簿の入力日数 '+nrows+'</td></tr>');}));
-  return '<div class="s" style="margin:6px 0"><b>同一人物の照合結果</b>（書込む時は、この「店ごとの登録名」で書きます。新しい人は作りません）</div><table class="glt"><tr><th>人</th><th>店</th><th>その店での登録名</th><th>出勤簿</th></tr>'+rows.join('')+'</table>';
+    rows.push('<tr><td>'+esc(agg)+'</td><td>'+GL_TBL[sk][2]+'</td><td>'+esc(x.raw||x.name)+'<span class="s">（有効'+(x.id!=null?'・ID '+esc(x.id):'')+'）</span></td><td>'+(reg?'登録済み':'<b style="color:#b91c1c">未登録</b>')+'</td><td class="s">入力日数 '+nrows+'</td></tr>');}));
+  return '<div class="s" style="margin:6px 0"><b>同一人物の照合表</b>（共有に登録した名前でだけ書きます。未登録の人は反映できません。新しい人は作りません）'+(un?'　<b style="color:#b91c1c">未登録 '+un+'件</b>':'')+'</div><table class="glt"><tr><th>人</th><th>店</th><th>その店での登録名</th><th>共有登録</th><th>出勤簿</th></tr>'+rows.join('')+'</table>';
 }
 /* ===== 確定して出勤簿へ反映（別操作）。GL_REFLECT_ENABLED=false の間は動かない。審査条件の一覧＝docs/shifthub_reflect_checklist.md ===== */
 let GL_REFLECT_ENABLED=false;
@@ -1204,7 +1207,7 @@ async function glReflect(id){
     try{await glRec(id,g,rec);}catch(e){rep.push({g,st:'記録できないため書かず：'+e.message});continue;}
     let fail=null;
     for(const o of rec.rows){const x=await glApplyRow(o,marker);if(!x.ok){fail=x.why;break;}o.done=true;try{await glRec(id,g,rec);}catch(e){fail='経過を記録できません';break;}}
-    if(fail){const u=await glUndoGroup(id,g,'失敗：'+fail);rep.push({g,st:'途中で失敗→戻しました：'+fail,rec:u});}
+    if(fail){const u=await glUndoGroup(id,g,'失敗：'+fail);rep.push({g,st:(u.state==='rolledback'?'途中で失敗→戻しました：':'途中で失敗→一部が戻せず残っています（要対応・下の記録から戻し直し）：')+fail,rec:u});}
     else{rec.state='done';rec.doneAt=new Date().toISOString();await glRec(id,g,rec);rep.push({g,st:'反映しました',n:rec.rows.length});}
   }
   glPre=Object.assign({},glPre||{},{id,report:rep});await glPreview(id);}

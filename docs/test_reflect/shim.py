@@ -53,12 +53,16 @@ def mk(db):
                     out=db.ex(body['sql'],body.get('args'))
                     return s._send(200,json.loads(json.dumps(out,default=str)))
                 if 'fail_after' in body:db.fail_after=body['fail_after'];db.writes=0
+                if 'b401_after' in body:db.b401=body['b401_after'];db.bw=0
                 if 'hook' in body:db.hook=(body['hook'][0],body['hook'][1]);db.writes=0
-                if body.get('reset'):db.fail_after=None;db.hook=None;db.writes=0
+                if body.get('reset'):db.b401=None;db.fail_after=None;db.hook=None;db.writes=0
                 return s._send(200,{'ok':1})
             t=u.path.rsplit('/',1)[-1]
             if t not in TABLES:return s._send(404,{'message':'no table '+t})
             actor=s.headers.get('x-hdm-actor') or ''
+            if t=='bt_shifts' and getattr(db,'b401',None) is not None:
+                if method in('POST','PATCH','DELETE'):db.bw=getattr(db,'bw',0)+1
+                if db.bw>db.b401:return s._send(401,{'message':'JWT expired'})
             try:
                 if method=='GET':
                     w,a=where(qs);sel=qs.get('select',['*'])[0];ob=qs.get('order',[''])[0]

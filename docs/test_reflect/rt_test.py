@@ -24,6 +24,9 @@ def seed():
         for i in range(0,len(rows),500):
             req=urllib.request.Request(f'http://127.0.0.1:{PORT}/rest/v1/{t}',data=json.dumps(rows[i:i+500]).encode(),headers={'Content-Type':'application/json'},method='POST');urllib.request.urlopen(req)
     sql("truncate audit_log restart identity")
+    for k,v in NAMES:
+        sql("insert into shifthub_conditions(kind,store,key,value,state,source) values('base','bt',%s,to_jsonb(%s::text),'set','roster-check')",k,v)
+NAMES=[('name.大下紀孝.bt','大下紀孝'),('name.大下紀孝.nha','大下'),('name.大下紀孝.spk','大下'),('name.廣瀬公平.bt','廣瀬公平'),('name.廣瀬公平.nha','廣瀬'),('name.武山雄人.bt','武山雄人'),('name.武山雄人.spk','武山 雄人'),('name.齊藤竣一.bt','斉藤竣一'),('name.齊藤竣一.nha','齋藤'),('name.齊藤竣一.spk','齋藤')]
 def snap(): return {t:sql(f"select * from {t} order by 1,2") for t in ['nha_shifts','bt_shifts','shifts']}
 class Q(http.server.SimpleHTTPRequestHandler):
     def log_message(self,*a): pass
@@ -39,6 +42,8 @@ def handler(route):
         u=f'http://127.0.0.1:{PORT}/rest/v1/{m.group(2)}'+(m.group(3) or '')
         h={k:v for k,v in req.headers.items() if k.lower() in('x-hdm-actor','content-type','prefer')}
         r=route.fetch(url=u,headers=h);route.fulfill(response=r);return
+    if '/auth/v1/token' in req.url:
+        route.fulfill(status=400,content_type='application/json',body='{"error":"invalid_grant"}');return
     if 'supabase.co' in req.url and req.method!='GET':
         violations.append(req.method+' '+req.url[:100]);route.abort();return
     route.continue_()
@@ -186,6 +191,55 @@ with sync_playwright() as pw:
     check('T6 補償で途中分が戻る',n_before==2 and n_after==0,f'{n_before}->{n_after}')
     rep=reflect();rf=[r for r in rep if r['g']==first][0]
     check('T6 補償後は再実行で反映できる',rf['st']=='反映しました',rf['st'])
+    # ---- T7 「確定」以外の行は変更しない：案を作った後に状態が変わった行を含むグループは書かない
+    seed();sql("truncate audit_log restart identity")
+    sid,ch,groups=make()
+    gu=[g for g in groups if any(c['op']=='update' for c in groups[g])]
+    check('T7 変更(update)を含むグループがある',len(gu)>=1,str(gu[:2]))
+    ug=gu[0];uc=[c for c in groups[ug] if c['op']=='update'][0]
+    utb={'bt':'bt_shifts','nha':'nha_shifts','spk':'shifts'}[uc['store']]
+    sql(f"update {utb} set status='計画' where date=%s and staff_name=%s",uc['date'],uc['name'])
+    base=snap();sql("truncate audit_log restart identity")
+    rep=reflect();after=snap()
+    ru=[r for r in rep if r['g']==ug][0]
+    check('T7 確定でない行を含むグループは反映しない',ru['st'].startswith('競合'),ru['st'])
+    cur=sql(f"select symbol,memo,status from {utb} where date=%s and staff_name=%s",uc['date'],uc['name'])
+    check('T7 その行は無傷（記号・メモ・状態そのまま）',cur and cur[0]['symbol']==uc['before']['sym'] and cur[0]['memo']==uc['before']['memo'] and cur[0]['status']=='計画',str(cur))
+    wroteU=[c for c in groups[ug] if sql(f"select 1 from {({'bt':'bt_shifts','nha':'nha_shifts','spk':'shifts'}[c['store']])} where date=%s and staff_name=%s and memo like '高松応援 #%%'",c['date'],c['name'])]
+    check('T7 そのグループの他の行も書かれていない',len(wroteU)==0,str(len(wroteU)))
+    # ---- T8 トークン期限切れ
+    seed();sql("truncate audit_log restart identity")
+    sid,ch,groups=make();base=snap();sql("truncate audit_log restart identity")
+    pg.evaluate("localStorage.setItem('shifthub_tokB',JSON.stringify({access_token:'x',refresh_token:'r',expires_at:%d}))"%(int(time.time())-100))
+    try:pg.evaluate(f"glReflect({sid})")
+    except Exception as e:print('ERR',str(e)[:200])
+    pg.wait_for_timeout(1500)
+    check('T8a 高松の期限切れ：書込0件',not newrows(base,snap()),str(newrows(base,snap())[:2]))
+    check('T8a 画面に「高松にログイン」を表示','高松にログイン' in pg.inner_text('#toast'),pg.inner_text('#toast')[:60])
+    pg.evaluate("localStorage.setItem('shifthub_tokB',JSON.stringify({access_token:'b',expires_at:%d}))"%(int(time.time())+7200))
+    # 途中で高松のトークンが切れる（以降の高松への要求は全部401＝補償の削除も通らない）
+    gl2=sorted(g for g in groups if g.startswith('gl:') and sum(1 for c in groups[g] if c['op']=='insert')>=4)[0]
+    pre_n=0
+    for g in sorted(groups.keys()):
+        if g==gl2:break
+        pre_n+=len(groups[g])
+    ctl(b401_after=pre_n+2)
+    rep=reflect();ctl(reset=1)
+    rr=[r for r in rep if r['g']==gl2][0]
+    st=pg.evaluate(f"glScnList.find(x=>x.id=={sid}).result.reflect['{gl2}'].state")
+    mk=f"高松応援 #{sid}-{gl2.replace('gl:','')}"
+    left=len(sql("select 1 from bt_shifts where memo=%s",mk))
+    check('T8b 途中で期限切れ→戻せない行は残り、状態は partial と記録（rolledback と偽らない）',st=='partial' and left>=1,f'{st} 残り{left} {rr["st"][:40]}')
+    check('T8b 期限切れの画面表示が「戻しました」になっていない','戻せず残っています' in rr['st'],rr['st'][:50])
+    rep=reflect();rg=[r for r in rep if r['g']==gl2]
+    check('T8b 残りがあるグループは再実行しても自動で続けない',rg and rg[0]['st']!='反映しました',rg[0]['st'] if rg else '')
+    pg.evaluate(f"glUndoGroup({sid},'{gl2}','補償').then(()=>glPreview({sid}))");pg.wait_for_timeout(4000)
+    check('T8b ログインし直して戻すと残りが消える',len(sql("select 1 from bt_shifts where memo=%s",mk))==0)
+    # ---- T9 反映記録欄の描画（書込みなし）
+    html=pg.evaluate("glScnHtml()")
+    check('T9 反映した記録の欄が出る','反映した記録' in html and 'この反映を戻す' in html)
+    pg.evaluate("GL_REFLECT_ENABLED=false");html=pg.evaluate("glScnHtml()")
+    check('T9 無効の間は反映ボタンも戻すボタンも出ない','確定して出勤簿へ反映（' not in html and '<button class="btn btn-ghost" onclick="glUndoDone' not in html and 'まだ使えません' in html)
     check('本番への書込は一度もなかった',not violations,str(violations))
     check('画面エラーなし',not [e for e in errs],str(errs[:2]))
     b.close()
