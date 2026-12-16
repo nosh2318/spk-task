@@ -204,6 +204,7 @@ html.cvopen,html.cvopen body{overflow:hidden}
     </div>
   </header>
   <div class="strip" aria-label="担当店舗" id="strip" hidden></div><!-- ★2026-11-09 nosh「この辺は削除？」：お客様には店舗の切替は不要（店名は見出しに出る）。切替と同時に隠す -->
+  <div class="prev" id="staffbar" hidden>スタッフ代理モードです。操作はお客様に代わって行われ、「スタッフ代理」として記録されます。</div>
   <div class="prev" id="prev" hidden>新しいマイページ（試験公開）です。今までのページは<a id="oldlink" href="#">こちら</a>。</div>
   <div class="title"><div><div class="who" id="who" hidden></div><div class="rno"><span id="rno" hidden></span><span id="rota" hidden></span></div><small id="tsub">HANDYMAN</small><b id="ttl">読み込み中…</b></div><span class="badge" id="tbadge"></span></div>
   <main id="app"><div class="center">読み込み中…</div></main>
@@ -307,7 +308,7 @@ let DV=null; // お届け・回収の今（スタッフが「出発」「回収�
 const Q=new URLSearchParams(location.search);
 let TOKEN=Q.get("t")||"";
 try{ if(TOKEN) localStorage.setItem("hdm_"+SID+"_t",TOKEN); else TOKEN=localStorage.getItem("hdm_"+SID+"_t")||""; }catch(_){}
-const RO=Q.get("ro")==="1", DEMO=Q.get("demo");
+const RO=Q.get("ro")==="1", DEMO=Q.get("demo"), STAFF=Q.get("staff")==="1"; /* 2026-12-16 スタッフ代理モード：操作は全部できる。開封・既読・位置情報などお客様として数える処理は止め、傷の承認は「スタッフ代理」の印で記録 */
 /* ★2026-11-23 LINE連携（設計_LINE連携_マイページLINEログイン_2026-11-23.md）：LINEから戻ったら code・state をすぐURLから消し、押した時のマイページを開き直す */
 const LLR=(()=>{const c=Q.get("code"),s=Q.get("state"),e=Q.get("error");if(!c&&!s&&!e)return null;try{history.replaceState(null,"",location.pathname);}catch(_){}let t="";try{t=localStorage.getItem("hdm_"+SID+"_llt")||"";localStorage.removeItem("hdm_"+SID+"_llt");}catch(_){}TOKEN=t;if(t){try{localStorage.setItem("hdm_"+SID+"_t",t);}catch(_){}}return e?{cancel:true}:{code:c||"",state:s||""};})();
 let DATA=null, TAB="now", SENDING=false, TIMER=null, FIRST_DONE=false;
@@ -422,7 +423,7 @@ async function load(quiet){
      最初の画面に要る支払い・登録内容・メールは必ず待つ。ほかは1.2秒まで待ち、遅れた分は届いたら描き直す */
   let gotD;const dP=new Promise(res=>gotD=res);const need=[loadPay(),loadINFO(),loadMAIL()],rest=Promise.all([loadDV(dP),loadSH(),loadCN(),loadChat(),loadNG(),loadRcpt()]);
   let stage="fetch",hs=0;
-  try{const r=await fetch(FN,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({action:"lookup",token:TOKEN,...(RO?{ro:1}:{})})});
+  try{const r=await fetch(FN,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({action:"lookup",token:TOKEN,...(RO?{ro:1}:{}),...(STAFF?{staff:1}:{})})});
     hs=r.status;stage="lookup";const j=await r.json().catch(()=>({}));spkMethod(j);sameColFix(j);gotD(j&&j.ok?j:null);
     if(j.cancelled){$("#ttl").textContent="キャンセル済み";$("#app").innerHTML=`<div class="center">${esc(j.error||"キャンセル済みです")}</div>`;return;}
     if(!j.ok){dbgErr("lookup_ng",null,hs,j.error);if(!quiet){$("#ttl").textContent="マイページ";$("#app").innerHTML=`<div class="center">${esc(j.error||"読み込めませんでした")}<br><br><button class="btn" style="max-width:220px;margin:0 auto" onclick="load()">もう一度読み込む</button></div>`;}return;}
@@ -504,7 +505,7 @@ function render0(){
   /* ★2026-11-09 nosh「案Aを本番に入れて」：開いた最初の画面は、未登録が残っていればウォレット。お返事待ちの「別の案」・受け渡し中・完了後は「今の状態」 */
   if(!FIRST_DONE){FIRST_DONE=true;if(walLeft(d)>0&&!reqs(d).some(c=>c.status==="proposed")&&!uaOn(d)&&!["go_live","back_live","after"].includes(st)){TAB="wal";["now","chg","wal","ask"].forEach(k=>$("#nv-"+k).classList.toggle("on",k===TAB));}}
   $("#strip").innerHTML=["nha","spk","tkm"].map(k=>`<div class="${k===SID?"on":""}">${STORES[k].name}</div>`).join("");
-  /* 2026-11-09 本公開：試験公開の帯は出さない */$("#oldlink").href=OLD+"?old=1&t="+encodeURIComponent(TOKEN)+(RO?"&ro=1":"");
+  if(STAFF&&$("#staffbar"))$("#staffbar").hidden=false;/* 2026-11-09 本公開：試験公開の帯は出さない */$("#oldlink").href=OLD+"?old=1&t="+encodeURIComponent(TOKEN)+(RO?"&ro=1":"");
   $("#tsub").textContent=`HANDYMAN ${ST.name} ・ ${MT[(r.visit_type||"").toUpperCase()]||"ご予約"}`;
   /* ★2026-11-09 nosh「苗字のみと予約番号の表示を本番に入れて」：上に「〇〇 様 専用ページ」（苗字だけ＝最初の空白まで）と予約番号 */
   {const nm=String(r.name||"").trim().split(/[\s\u3000]+/)[0]||"";$("#who").hidden=!nm;$("#who").textContent=nm?nm+" 様 専用ページ":"";$("#rno").hidden=!r.id;$("#rno").textContent=r.id?"予約番号 "+r.id:"";
@@ -714,7 +715,7 @@ function dmgGone(d){return ["using","back_day","back_live","after"].includes(sta
 /* ★2026-11-09 nosh「傷チェック確認は必須」「3店舗で同じ導線に」：承認は3店とも。高松＝lookup の damage.approved（BT handover_signatures）、
    札幌・那覇＝mypage-info の damage_ok（main handover_signatures）。写真が公開されたら「必須」に入る（返却後は除く） */
 function dmgApproved(d){const g=(d&&d.damage)||{};return SID==="tkm"?!!g.approved:!!(INFO&&INFO.damage_ok);}
-function dmgDetail(d){const g=(d&&d.damage)||{};if(SID==="tkm")return g.approved_detail||"";const o=INFO&&INFO.damage_ok;if(!o)return "";let t="";try{t=new Date(Date.parse(o.at)+9*3600e3).toISOString().slice(5,16).replace("T"," ");}catch(_){}return `承認(${o.name||""}) ${t}`.trim();}
+function dmgDetail(d){const g=(d&&d.damage)||{};if(SID==="tkm")return g.approved_detail||"";const o=INFO&&INFO.damage_ok;if(!o)return "";let t="";try{t=new Date(Date.parse(o.at)+9*3600e3).toISOString().slice(5,16).replace("T"," ");}catch(_){}return `${o.proxy?"スタッフ代理で":""}承認(${o.name||""}) ${t}`.trim();}
 function dmgCanSign(d){const g=(d&&d.damage)||{};return !!g.url&&!dmgApproved(d)&&!RO&&stageOf(d)!=="after";}
 function dmgSignedRow(d){const t=dmgDetail(d);return `<div class="must"><span>確認・承認済み${t?`<br><span class="sub">${esc(t)}</span>`:""}</span><span class="pill p-g">済</span></div>`;}
 function dmgCard(d){const g=d.damage||{},gone=dmgGone(d);
@@ -731,7 +732,7 @@ function openDmgSign(){const g=(DATA&&DATA.damage)||{},r=(DATA&&DATA.reservation
 async function sendDmgSign(){const nm=String(($("#dmgnm")&&$("#dmgnm").value)||"").trim();if(!nm){toast("お名前を入力してください");return;}
   if(SID==="tkm"){const j=await call("damage_approved",{name:nm});if(j.dropped)return;if(j.ok){closeSheet();toast("承認しました。ありがとうございます。");await load();}else toast(j.error||"送れませんでした");return;}
   if(RO){toast("スタッフ確認用（閲覧のみ）です");return;}if(DEMO){closeSheet();toast("お試し表示のため送信しません");return;}if(SENDING)return;SENDING=true;
-  try{const j=await infoCall("damage_ok",{name:nm});if(j&&j.ok){INFO=Object.assign({},INFO||{},{damage_ok:j.damage_ok});closeSheet();toast("承認しました。ありがとうございます。");render();}else toast((j&&j.error)||"送れませんでした");}catch(_){toast("送れませんでした");}finally{SENDING=false;}}
+  try{const j=await infoCall("damage_ok",{name:nm,...(STAFF?{staff:1}:{})});if(j&&j.ok){INFO=Object.assign({},INFO||{},{damage_ok:j.damage_ok});closeSheet();toast("承認しました。ありがとうございます。");render();}else toast((j&&j.error)||"送れませんでした");}catch(_){toast("送れませんでした");}finally{SENDING=false;}}
 function carCard(d){const c=d.car||{};
   // ★2026-11-09 nosh「こんなテキストまじ不要」「画像で誘導一択」：ETCの場所は写真だけ。説明文は出さない。写真が未登録なら出さない
   if(!c.etc_image)return"";
@@ -1124,7 +1125,7 @@ async function licUpload(){if(LIC_BUSY||!DATA)return;const r=DATA.reservation,pp
 const CSEF="https://ckrxttbnawkclshczsia.supabase.co/functions/v1/cs-chat";
 let CHAT=null, CHAT_POLL=null, CHAT_IMG=null, CHAT_BUSY=false;
 function cs(body){return fetch(CSEF,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({store:ST.CHAT,mypage_token:TOKEN,...body})}).then(r=>r.json());}
-async function loadChat(){if(DEMO||!TOKEN||RO||!ST.CHAT)return;try{const j=await cs({action:"cust_poll"});if(j&&j.ok){CHAT=j.messages||[];CHAT_SEEN=j.staff_seen_at||null;}}catch(_){}}
+async function loadChat(){if(DEMO||!TOKEN||RO||STAFF||!ST.CHAT)return;try{const j=await cs({action:"cust_poll"});if(j&&j.ok){CHAT=j.messages||[];CHAT_SEEN=j.staff_seen_at||null;}}catch(_){}}
 // ★2026-11-08 nosh：お客様がした→運営がリアクション。押したら「受け付けました」、スタッフが見たら「スタッフが確認しました（時刻）」
 let NG=null,CHAT_SEEN=null;
 const NUDGEEF="https://ckrxttbnawkclshczsia.supabase.co/functions/v1/mypage-nudge";
@@ -2479,7 +2480,7 @@ if(document.body)start();else document.addEventListener("DOMContentLoaded",start
 </script>
 
 <script>/* 2026-11-13 止まり所の記録（押したボタン・開いた画面・お客様に出たエラー・滞在。表示には影響なし） */(function(){try{
-var q=new URLSearchParams(location.search);if(q.get("demo")||q.get("ro")==="1")return;var TK=q.get("t")||"";if(!TK||/^DEMO/.test(TK))return;
+var q=new URLSearchParams(location.search);if(q.get("demo")||q.get("ro")==="1"||q.get("staff")==="1")return;var TK=q.get("t")||"";if(!TK||/^DEMO/.test(TK))return;
 var ST="spk",EF="https://ckrxttbnawkclshczsia.supabase.co/functions/v1/ux-track",N=0,T0=Date.now(),LAST="";
 var SS="";try{SS=sessionStorage.getItem("hdm_ux_sess")||"";}catch(e){}if(!SS){SS="u"+Date.now().toString(36)+Math.floor(Math.random()*1e6).toString(36);try{sessionStorage.setItem("hdm_ux_sess",SS);}catch(e){}}
 function lg(){try{return document.documentElement.lang||"";}catch(e){return "";}}
@@ -2497,7 +2498,7 @@ window.addEventListener("unhandledrejection",function(e){try{trk("js_error","js_
 var sent=false;function flush(){if(sent)return;sent=true;setTimeout(function(){sent=false;},3000);var r={batch:[row("page","page_dwell",Math.round((Date.now()-T0)/1000),{tab:tab(),after:LAST})]};try{navigator.sendBeacon(EF,new Blob([JSON.stringify(r)],{type:"application/json"}));}catch(e){}}
 document.addEventListener("visibilitychange",function(){if(document.visibilityState==="hidden")flush();});window.addEventListener("pagehide",flush);
 }catch(e){}})();</script>
-<script>/* 2026-11-09 開封率：マイページを開いた記録（通知の開封率タブ用・表示には影響なし） */(function(){try{var q=new URLSearchParams(location.search);if(q.get("demo"))return;var t=q.get("t")||"";if(!t||/^DEMO/.test(t))return;var v=(q.get("via")||"").replace(/[^a-z_]/g,"").slice(0,12),sa=false;try{sa=!!(window.matchMedia&&window.matchMedia("(display-mode: standalone)").matches)||window.navigator.standalone===true;}catch(e){}if(!v&&sa)v="home";fetch("https://ckrxttbnawkclshczsia.supabase.co/functions/v1/ux-track",{method:"POST",headers:{"Content-Type":"application/json"},keepalive:true,body:JSON.stringify({store:"spk",page:"mypage",action:"page",event:"page_view",token:t,meta:{via:v||null,standalone:sa,ui:"new"}})}).catch(function(){});}catch(e){}})();</script>
+<script>/* 2026-11-09 開封率：マイページを開いた記録（通知の開封率タブ用・表示には影響なし） */(function(){try{var q=new URLSearchParams(location.search);if(q.get("demo")||q.get("ro")==="1"||q.get("staff")==="1")return;var t=q.get("t")||"";if(!t||/^DEMO/.test(t))return;var v=(q.get("via")||"").replace(/[^a-z_]/g,"").slice(0,12),sa=false;try{sa=!!(window.matchMedia&&window.matchMedia("(display-mode: standalone)").matches)||window.navigator.standalone===true;}catch(e){}if(!v&&sa)v="home";fetch("https://ckrxttbnawkclshczsia.supabase.co/functions/v1/ux-track",{method:"POST",headers:{"Content-Type":"application/json"},keepalive:true,body:JSON.stringify({store:"spk",page:"mypage",action:"page",event:"page_view",token:t,meta:{via:v||null,standalone:sa,ui:"new"}})}).catch(function(){});}catch(e){}})();</script>
 <script>
 /* 2026-11-09 全ボタン共通（nosh「アクションが完了したことがわからない＝問題。ユーザーアクション全てに適用」）
    ① お客様が押して送る通信の間は、画面全体に「送信中…」を出して他を押せなくする（連打・二重送信を止める）
