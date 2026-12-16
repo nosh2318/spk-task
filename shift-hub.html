@@ -812,6 +812,8 @@ const GL_DEF={
   need_non_pt:{v:4,st:'set',l:'GLがいない日のバイト',u:'人',n:'オーナー指定'},
   pt_hours:{v:8,st:'prov',l:'新しく入れるバイトの1回の勤務時間',u:'時間',n:'仮置き（入力済みの出勤は実際の時間を使います）'},
   travel_days:{v:1,st:'prov',l:'移動日（GL前後に自店を空ける日数）',u:'日',n:'仮置き'},
+  cycle_min:{v:40,st:'prov',l:'送迎1便の往復の所要時間（積み降ろし込み）',u:'分',n:'仮置き（空港〜営業所の実測が必要）'},
+  yard_staff:{v:1,st:'prov',l:'営業所に残る受付・洗車の人数',u:'人',n:'仮置き'},
   trip_cost:{v:null,st:'unset',l:'GL1回あたりの出張費（交通・宿泊）',u:'円'},
   guide:{v:600000,st:'set',l:'高松の人件費の目安（上限ではない）',u:'円',n:'オーナー指定'},
   break_min:{v:null,st:'unset',l:'休憩の取り方（分）',u:'分',n:'未設定の間は各店APPと同じ「休憩を引かない時間」で計算'},
@@ -889,18 +891,18 @@ function glPT(){return (staffByStore.bt||[]).filter(s=>s.type==='アルバイト
 function offWin(c){const m=c&&c.memo&&/希:(\d\d:\d\d)-(\d\d:\d\d)/.exec(c.memo);return m?[tnum(m[1]),tnum(m[2])]:null;}
 // 予約の先読み（高松・本日以降・キャンセル除く）：日ごとの貸出/返却件数と時刻
 let btRes=null,btResState='none';
-async function glLoadRes(){if(btResState!=='none')return;btResState='loading';try{btRes=await sbGetAll('B','bt_reservations?select=start_date,end_date,start_time,end_time,status&end_date=gte.'+jstToday()+'&order=start_date');btResState='ok';}catch(e){btResState='error';}if(tab==='gl')render();}
+async function glLoadRes(){if(btResState!=='none')return;btResState='loading';try{btRes=await sbGetAll('B','bt_reservations?select=start_date,end_date,start_time,end_time,status,booked_at,created_at,people&order=start_date');btResState='ok';}catch(e){btResState='error';}if(tab==='gl')render();}
 function glResBy(){const m={};if(btResState!=='ok')return m;const bad=x=>x==='キャンセル'||x==='cancelled';
   (btRes||[]).forEach(r=>{if(bad(r.status))return;
     if(r.start_date){const e=m[r.start_date]=m[r.start_date]||{n:0,h:{}};e.n++;const h=Math.floor(tnum(r.start_time)||-1);if(h>=0)e.h[h]=(e.h[h]||0)+1;}
     if(r.end_date){const e=m[r.end_date]=m[r.end_date]||{n:0,h:{}};e.n++;const h=Math.floor(tnum(r.end_time)||-1);if(h>=0)e.h[h]=(e.h[h]||0)+1;}});
   return m;}
 // 推奨する週（予約の件数＋入力済みの日の不足＋未入力の日の多さ）
-function glBlockScore(ym,bi,RES){const b=glBlocks(ym)[bi];const today=jstToday();const needNon=+glv('need_non_pt').v;const pt=glPT();let sc=0,n=0,gap=0,bk=0,unk=0;
+function glBlockScore(ym,bi,RES){const FC=glFcBy();const b=glBlocks(ym)[bi];const today=jstToday();const needNon=+glv('need_non_pt').v;const pt=glPT();let sc=0,n=0,gap=0,bk=0,unk=0;
   for(let d=b[0];d<=b[1];d++){const dt=dkey(ym,d);if(dt<today)continue;n++;
     let ent=false,sup=0;pt.forEach(s=>{const c=((masterByStore.bt||{})[s.name]||{})[dt];if(c&&c.symbol){ent=true;if(c.symbol==='●')sup++;}});
     if(ent)gap+=Math.max(0,needNon-sup);else unk++;
-    bk+=(RES[dt]?RES[dt].n:0);}
+    bk+=(FC[dt]?FC[dt].n:(RES[dt]?RES[dt].n:0));}
   if(!n)return {sc:-1,n:0,gap:0,bk:0,unk:0};
   return {sc:(gap+unk*0.5)/n*10+bk/n,n,gap,bk,unk};}
 function glRecWeeks(sc,ym){const n=sc==='c'?2:+sc;const RES=glResBy();const arr=[0,1,2,3].map(i=>Object.assign({i},glBlockScore(ym,i,RES)));
@@ -1231,6 +1233,105 @@ function glScnHtml(){
   }
   return '<div class="glbox">'+glMapHtml()+'<b>比較案の保存と採用</b>　<button class="btn" onclick="glScnSave()">いまの比較（'+(GL_SCN.find(x=>x[0]===GL.scn)||['','' ])[1]+'）を保存</button><div class="s">保存・採用はこのハブの中だけです。各店の出勤簿・本人の画面・勤怠・給与には何も影響しません。出勤簿へ入れるのは、別操作の「確定して出勤簿へ反映」だけです。</div>'+lst+pv+'</div>';
 }
+/* ===== 予約カーブによる先読み／時間帯別の必要人数／送迎車1台・2台の比較（すべて仮条件による概算） =====
+   読むだけ。出勤簿・予約には何も書かない。純粋関数 glFcCompute は画面なしで試験できる。 */
+function fcJst(ts){return new Date(+new Date(ts)+9*3600e3).toISOString().slice(0,10);}
+function fcDiff(a,b){return Math.round((+new Date(a+'T00:00:00Z')-+new Date(b+'T00:00:00Z'))/864e5);}
+const FC_H0=8,FC_H1=19;                       // 営業8〜20時（最終の1時間は19時台）
+function glFcCompute(rows,today,cond,horizon){
+  const bad=x=>x==='キャンセル'||x==='cancelled';
+  const R=(rows||[]).filter(r=>r&&r.start_date&&!bad(r.status));
+  const bk=r=>fcJst(r.booked_at||r.created_at||(r.start_date+'T00:00:00Z'));
+  const lead=r=>Math.max(0,fcDiff(r.start_date,bk(r)));
+  const done=R.filter(r=>r.start_date<today);
+  const out={ok:false,n:done.length,today,days:[],F:{},msg:''};
+  if(done.length<50){out.msg='過去の予約が'+done.length+'件しかなく、予約カーブを作れません（50件未満）';return out;}
+  const Ls=done.map(lead);const F=L=>{let c=0;for(const x of Ls)if(x>=L)c++;return c/Ls.length;};
+  [0,7,14,21,30,45,60,90].forEach(L=>out.F[L]=F(L));
+  const lens=done.filter(r=>r.end_date).map(r=>fcDiff(r.end_date,r.start_date)).filter(x=>x>=0&&x<=30);
+  const avgLen=lens.length?lens.reduce((a,b)=>a+b,0)/lens.length:2;out.avgLen=avgLen;
+  const pp=R.map(r=>+r.people).filter(x=>x>=1&&x<=20);const avgPeople=pp.length?pp.reduce((a,b)=>a+b,0)/pp.length:2;out.avgPeople=avgPeople;
+  const hh=(arr,key)=>{const h=Array(24).fill(0);let n=0;arr.forEach(r=>{const t=r[key];if(!t)return;const x=Math.floor(+String(t).split(':')[0]);if(x>=0&&x<24){h[x]++;n++;}});return h.map(v=>n?v/n:0);};
+  const pSh=hh(R,'start_time'),rSh=hh(R,'end_time');out.pSh=pSh;out.rSh=rSh;
+  // 直近28日の実績水準（予約カーブで読めない先の仮値）
+  const w0=addDays(today,-28);const lvPU=R.filter(r=>r.start_date>=w0&&r.start_date<today).length/28,lvRT=R.filter(r=>r.end_date&&r.end_date>=w0&&r.end_date<today).length/28;out.level={pu:lvPU,rt:lvRT};
+  // 過去の当てはまり：D日の「L日前時点の予約」÷F(L) で週合計を当て、実際との差を見る（同じデータで作ったカーブなので甘めの目安）
+  const first=R.reduce((a,r)=>r.start_date<a?r.start_date:a,'9999');out.bt={};
+  [7,14,30].forEach(L=>{
+    const pred={},act={};
+    R.forEach(r=>{if(r.start_date>=today)return;const w=Math.floor(fcDiff(r.start_date,first)/7);act[w]=(act[w]||0)+1;if(fcDiff(r.start_date,bk(r))>=L)pred[w]=(pred[w]||0)+1;});
+    const fl=F(L);const ws=Object.keys(act).map(Number).filter(w=>w*7+6<fcDiff(today,first)&&act[w]>=10);   // 完結した週で件数が10件以上
+    const errs=ws.map(w=>Math.abs((pred[w]||0)/fl-act[w])/act[w]);
+    out.bt[L]=errs.length?{n:errs.length,mape:errs.reduce((a,b)=>a+b,0)/errs.length}:null;});
+  const on={pu:{},rt:{}};R.forEach(r=>{if(r.start_date>=today)on.pu[r.start_date]=(on.pu[r.start_date]||0)+1;if(r.end_date&&r.end_date>=today)on.rt[r.end_date]=(on.rt[r.end_date]||0)+1;});
+  const cap=cond.cap,cyc=cond.cycle,yard=cond.yard;out.cond=cond;
+  for(let i=0;i<=horizon;i++){const dt=addDays(today,i);const L=i;
+    const fp=F(L),fr=F(L+Math.round(avgLen));
+    const est=(onv,f,lv)=>{if(f>=0.3)return {v:onv/f,m:'curve'};if(f>=0.1)return {v:onv/f,m:'low'};return {v:Math.max(onv,lv),m:'level'};};
+    const pu=est(on.pu[dt]||0,fp,lvPU),rt=est(on.rt[dt]||0,fr,lvRT);
+    const m=(pu.m==='level'||rt.m==='level')?'level':(pu.m==='low'||rt.m==='low')?'low':'curve';
+    const bl=L<=10?7:L<=21?14:30;const band=m==='level'?null:(out.bt[bl]?out.bt[bl].mape:null);
+    const hours=[];let peakNeed1=0,n2lo=0,n2hi=0,uLoMax=0,uHiMax=0,x2lo=0,x2hi=0;
+    const ce=u=>Math.ceil(Math.max(0,u)-1e-9);
+    for(let h=FC_H0;h<=FC_H1;h++){const E=pu.v*pSh[h]+rt.v*rSh[h];
+      const tripsLo=E*avgPeople/cap,tripsHi=E;                     // 相乗りできる（下限）／相乗りなし（上限）
+      const uLo=tripsLo*cyc/60,uHi=tripsHi*cyc/60;                 // 1台が走っている割合（1を超える＝1台では回らない）
+      const d1=ce(Math.min(uHi,1)),d2lo=ce(Math.min(uLo,2)),d2hi=ce(Math.min(uHi,2));
+      uLoMax=Math.max(uLoMax,uLo);uHiMax=Math.max(uHiMax,uHi);
+      peakNeed1=Math.max(peakNeed1,E>0.05?yard+d1:0);n2lo=Math.max(n2lo,E>0.05?yard+d2lo:0);n2hi=Math.max(n2hi,E>0.05?yard+d2hi:0);
+      x2lo+=Math.max(0,d2lo-ce(Math.min(uLo,1)));x2hi+=Math.max(0,d2hi-d1);
+      hours.push({h,E,tripsLo,tripsHi,uLo,uHi,need1:E>0.05?yard+d1:0,need2lo:E>0.05?yard+d2lo:0,need2hi:E>0.05?yard+d2hi:0});}
+    const cls1=uLoMax>1?'ng':uHiMax>1?'risk':'ok';           // 1台：足りない／相乗り次第／足りる
+    out.days.push({dt,i,puOn:on.pu[dt]||0,rtOn:on.rt[dt]||0,pu:pu.v,rt:rt.v,ev:pu.v+rt.v,m,band,cls1,uLoMax,uHiMax,peakNeed1,n2lo,n2hi,x2lo,x2hi,hours});}
+  out.ok=true;return out;}
+
+const GL_FCH=183;
+let glFcMemo=null;
+function glFcCond(){const vd=glv('van_driver').v;return {cap:(vd==='含まない'?9:8),cycle:+glv('cycle_min').v||40,yard:+glv('yard_staff').v||1};}
+function glFcGet(){if(btResState!=='ok'||!btRes)return null;const c=glFcCond();const key=jstToday()+'|'+btRes.length+'|'+c.cap+'|'+c.cycle+'|'+c.yard;
+  if(glFcMemo&&glFcMemo.key===key&&glFcMemo.src===btRes)return glFcMemo.v;const v=glFcCompute(btRes,jstToday(),c,GL_FCH);glFcMemo={key,src:btRes,v};return v;}
+function glFcBy(){const f=glFcGet();const m={};if(f&&f.ok)f.days.forEach(d=>{m[d.dt]={n:d.ev,m:d.m};});return m;}
+function glFcDay(v){GL.fcDay=v;glSave();render();}
+const FC_ML={curve:'予約カーブ',low:'予約カーブ（低信頼）',level:'直近4週の実績水準（仮）'};
+function fcWorst(a){return a.some(d=>d.m==='level')?'level':a.some(d=>d.m==='low')?'low':'curve';}
+function fcR(a,b,d){const x=+a.toFixed(d||0),y=+b.toFixed(d||0);return x===y?String(x):x+'〜'+y;}
+function glFcHtml(run){
+  const box=t=>'<div class="glbox"><b>予約の先読みと送迎車の比較</b>　'+t+'</div>';
+  if(btResState==='loading'||btResState==='none')return box('<span class="s">読み込み中…</span>');
+  if(btResState!=='ok')return box('<span style="color:#b91c1c">予約が取得できないため、先読みはできません（取得エラー）。</span>');
+  const f=glFcGet();if(!f||!f.ok)return box('<span style="color:#b45309">'+esc((f&&f.msg)||'先読みできません')+'</span>');
+  const cd=f.cond;const wage=(()=>{const w=glPT().map(s=>s.wage).filter(x=>x>0);return w.length?Math.round(w.reduce((a,b)=>a+b,0)/w.length):0;})();
+  const Fs=[7,14,21,30,45,60,90].map(L=>L+'日前までに入る予約：全体の'+Math.round(f.F[L]*100)+'%').join('／');
+  const bt=[7,14,30].map(L=>f.bt[L]?L+'日前の時点で週の件数を当てた誤差 平均±'+Math.round(f.bt[L].mape*100)+'%（'+f.bt[L].n+'週）':null).filter(Boolean).join('、');
+  const info=`<div class="s" style="margin:4px 0"><b>仮条件による概算です。</b>高松の開業（2026年8月）以降の予約${f.n}件の「何日前に入ったか」から予約カーブを作り、いま入っている予約から最終的な件数を見込みます。前年の実績はありません。<br>${Fs}。<br>過去の当てはまり：${bt||'週の数が足りず未算出'}（同じデータで作ったカーブのため甘い目安）。<br>予約が入りきる前の先（約60日より先）は、カーブでは読めないため<b>直近4週の貸出・返却の水準（1日あたり貸出${f.level.pu.toFixed(1)}件・返却${f.level.rt.toFixed(1)}件）</b>を仮に置いています。繁忙期・閑散期の差は反映できません。</div>`;
+  // 週ごと（今日から7日ずつ）
+  const wk=[];for(let k=0;k*7<f.days.length;k++){const ds=f.days.slice(k*7,k*7+7);if(!ds.length)break;
+    const on=ds.reduce((a,d)=>a+d.puOn+d.rtOn,0),ev=ds.reduce((a,d)=>a+d.ev,0),m=fcWorst(ds),band=ds[0].band;
+    const c={ok:0,risk:0,ng:0};ds.forEach(d=>c[d.cls1]++);
+    wk.push({k,a:ds[0].dt,b:ds[ds.length-1].dt,on,ev,m,band,c,x2lo:ds.reduce((a,d)=>a+d.x2lo,0),x2hi:ds.reduce((a,d)=>a+d.x2hi,0),pk1:Math.max(...ds.map(d=>d.peakNeed1)),pk2lo:Math.max(...ds.map(d=>d.n2lo)),pk2hi:Math.max(...ds.map(d=>d.n2hi))});}
+  const wrow=wk.map(w=>`<tr><td>${w.a.slice(5)}〜${w.b.slice(5)}</td><td>${w.on}</td><td><b>${w.m==='level'?'約'+Math.round(w.ev):(w.band!=null?fcR(w.ev*(1-w.band),w.ev*(1+w.band)):'約'+Math.round(w.ev))}</b></td><td class="s">${FC_ML[w.m]}</td><td>${w.pk1}人</td><td>${fcR(w.pk2lo,w.pk2hi)}人</td><td>足りる${w.c.ok}／相乗り次第${w.c.risk}／足りない${w.c.ng}</td></tr>`).join('');
+  // 月ごと
+  const months=glMonths();const mrow=months.map(ym=>{const ds=f.days.filter(d=>d.dt.slice(0,7)===ym);if(!ds.length)return '';const c={ok:0,risk:0,ng:0};ds.forEach(d=>c[d.cls1]++);
+    const x2lo=ds.reduce((a,d)=>a+d.x2lo,0),x2hi=ds.reduce((a,d)=>a+d.x2hi,0);
+    return `<tr><td>${ym.replace('-','年')}月（${ds.length}日）</td><td>${Math.round(ds.reduce((a,d)=>a+d.ev,0))}</td><td class="s">${FC_ML[fcWorst(ds)]}</td><td>足りる${c.ok}／相乗り次第${c.risk}／足りない${c.ng}日</td><td>${fcR(x2lo,x2hi)}時間</td><td>${wage?yen(Math.round(x2lo*wage))+'〜'+yen(Math.round(x2hi*wage)):'時給不明'}</td></tr>`;}).join('');
+  // 1日の時間帯別
+  const dtSel=GL.fcDay&&f.days.some(d=>d.dt===GL.fcDay)?GL.fcDay:(f.days.slice(0,30).reduce((a,d)=>d.ev>a.ev?d:a,f.days[0]).dt);
+  const D=f.days.find(d=>d.dt===dtSel);const dd=new Date(dtSel+'T00:00:00Z');
+  const plan=(()=>{try{const ym=dtSel.slice(0,7);const r=run&&run.res&&run.res[ym];const x=r&&r.dayList.find(q=>q.dt===dtSel);return x||null;}catch(e){return null;}})();
+  const cov=h=>{if(!plan)return null;let n=0;[].concat(plan.fixed||[],plan.props||[]).forEach(x=>{const a=tnum(x.a),e=tnum(x.e);if(a!=null&&e!=null&&a<=h&&e>h)n++;});return n;};
+  const hrow=D.hours.map(h=>{const c=cov(h.h);const need=h.need1;const short=c!=null&&need>0&&c<need;
+    return `<tr><td>${h.h}時台</td><td>${h.E.toFixed(1)}</td><td>${Math.round(h.uLo*100)}〜${Math.round(h.uHi*100)}%</td><td>${h.need1||'－'}人</td><td>${h.need2lo===h.need2hi?(h.need2lo||'－'):h.need2lo+'〜'+h.need2hi}人</td><td>${c==null?'<span class="s">－</span>':(short?'<b style="color:#b91c1c">'+c+'人（必要未満）</b>':c+'人')}</td></tr>`;}).join('');
+  return `<div class="glbox"><b>予約の先読みと送迎車の比較</b>（6か月先まで・仮条件による概算）${info}
+  <div style="overflow-x:auto"><table class="glt"><tr><th>期間（今日から7日ずつ）</th><th>いま入っている予約（貸出＋返却）</th><th>見込み（貸出＋返却）</th><th>見込みの根拠</th><th>ピーク時の必要人数（1台）</th><th>同（2台）</th><th>送迎1台で回るか（日数）</th></tr>${wrow}</table></div>
+  <div class="s">「ピーク時の必要人数」＝受付・洗車などで事務所に残る${cd.yard}人（仮）＋走っている運転手。「送迎1台で回るか」は、同じ時間帯のお客様が相乗りできれば足りる／相乗りできないと足りない、の幅で3分類しています。</div>
+  <div style="margin-top:8px"><b>月ごとの送迎車1台・2台の比較</b>
+  <table class="glt"><tr><th>月</th><th>見込み件数</th><th>根拠</th><th>1台で回るか</th><th>2台目の運転手に要る追加時間</th><th>その人件費（概算）</th></tr>${mrow}</table>
+  <div class="s">2台目の<b>車両の費用は未設定のため含みません</b>。人件費はバイトの平均時給${wage?yen(wage):'（不明）'}×追加時間の概算です。2台体制は導入日が未定のため、現行の1台計算とは別の比較です。</div></div>
+  <div style="margin-top:8px"><b>1日の時間帯別の必要人数</b>　<input type="date" value="${dtSel}" min="${f.days[0].dt}" max="${f.days[f.days.length-1].dt}" onchange="glFcDay(this.value)">（${DOWN[dd.getUTCDay()]}）　見込み 貸出${D.pu.toFixed(1)}＋返却${D.rt.toFixed(1)}件（いま入っている予約 ${D.puOn}＋${D.rtOn}）・${FC_ML[D.m]}
+  <table class="glt"><tr><th>時間</th><th>見込み件数</th><th>送迎1台の稼働率</th><th>必要人数（1台）</th><th>必要人数（2台）</th><th>案の人数${plan?'':'（この日は案なし）'}</th></tr>${hrow}</table>
+  <div class="s">条件（すべて仮置き・変更可）：1便の往復${cd.cycle}分・同乗の定員${cd.cap}人（運転手を含むか未確認のため含む扱い）・1件あたり平均${f.avgPeople.toFixed(1)}人。稼働率が100%を超える時間は1台では回りません。件数の時間帯の分布は開業以降の実績（貸出は9時台が最多、返却は18〜19時台が最多）です。案の人数は、時間が入っている出勤（GLの応援は時間未定のため数えません）だけです。</div></div></div>`;
+}
+
 function glHtml(){
   const months=glMonths();const scns=GL_SCN;
   if(storeStatus(STORES[2])!=='ok')return '<div class="glbox" style="color:#b91c1c;font-weight:700">高松の出勤簿が取得できていないため、比較できません（上部で高松にログインしてください）。</div>';
@@ -1285,15 +1386,16 @@ function glHtml(){
     return `<tr><td>${esc(s.name)}<div class="s">時給${yen(s.wage)}${s.trans?'・交通'+yen(s.trans):''}</div></td>${f('consec')}${f('maxH')}${f('maxPay')}${f('minH')}<td><input type="text" size="6" value="${p.offDow==null?'':(p.offDow.length?p.offDow.map(i=>DOWN[i]).join(''):'なし')}" placeholder="未設定" onchange="glPSet('${esc(s.name)}','offDow',this.value)"></td><td>${glPUnset(s.name).length?'<span class="bd un">未設定'+glPUnset(s.name).length+'</span>':'<span class="bd ok">設定済</span>'}</td></tr>`;}).join('');
   const poolHtml=Object.keys(GL_NAMES).map(n=>`<label style="margin-right:12px"><input type="checkbox" ${GL.pool[n]?'checked':''} onchange="glPool('${n}',this.checked)">${n}<span class="s">（所属：${GL_NAMES[n]}${n==='廣瀬公平'?'・応援可否は未確認':''}）</span></label>`).join('');
   const un=glUnsetList();
-  const resTxt=btResState==='ok'?('予約の先読み：高松の予約'+(btRes||[]).filter(r=>r.status!=='キャンセル'&&r.status!=='cancelled').length+'件を使用（これから入る分は含まず）'):btResState==='error'?'<span style="color:#b91c1c">予約の先読み：取得エラー（推奨は予約を使わず判定）</span>':'予約の先読み：読み込み中…';
+  const resTxt=btResState==='ok'?('予約の先読み：高松の予約'+(btRes||[]).filter(r=>r.status!=='キャンセル'&&r.status!=='cancelled'&&r.end_date>=jstToday()).length+'件（これから先の分）を使用'):btResState==='error'?'<span style="color:#b91c1c">予約の先読み：取得エラー（推奨は予約を使わず判定）</span>':'予約の先読み：読み込み中…';
   return `<div class="glwrap">
-  <div class="glbox" style="background:#fff7ed;border-color:#fdba74"><b>これは概算の比較です。</b>採用するまで出勤簿は書き換えません。入力はこのブラウザに下書きとして残ります。<b>未設定の条件は「制限なし」ではなく「未判定」</b>で、その人を使った案は「判定できません」と表示します。現状は送迎車1台で計算しています（2台体制は導入日が未定のため別の比較案としても未計算）。<span class="s">応援の1週＝月を1〜7日・8〜14日・15〜21日・22日〜末日に区切った1区間です。</span></div>
+  <div class="glbox" style="background:#fff7ed;border-color:#fdba74"><b>これは概算の比較です。</b>採用するまで出勤簿は書き換えません。入力はこのブラウザに下書きとして残ります。<b>未設定の条件は「制限なし」ではなく「未判定」</b>で、その人を使った案は「判定できません」と表示します。上の比較は送迎車1台で計算しています。1台・2台の比較は「予約の先読み」の欄に別に出しています。<span class="s">応援の1週＝月を1〜7日・8〜14日・15〜21日・22日〜末日に区切った1区間です。</span></div>
   ${ban}
   <div class="glbox"><b>比較（高松）</b>${tbl}<div class="s">${runs['0'].trip==null?'出張費が未設定のため、人件費は「バイト人件費のみ」です。':''}社員の給与・GL社員の他店での人件費は含みません。時間は、入力済みの出勤は実際の時間、暫定は'+glv('pt_hours').v+'時間（'+(glv('pt_hours').st==='prov'?'仮値':'設定値')+'）です。　${resTxt}</div></div>
-  <div class="glbox"><b>GLを置く週と担当者の案</b>　案：${scSel}　週の決め方：${mdSel}<div class="s" style="margin-top:4px">「推奨」は予約の件数・入力済みの日の不足・未入力の多さから選んだ週です。「先頭の週から」は推奨ではない仮置きです。週は手で変えられます（変えると「手動」になります）。担当者は、休みを避け、他店の出勤予定は外した場合の影響を見て選びます。</div>
+  <div class="glbox"><b>GLを置く週と担当者の案</b>　案：${scSel}　週の決め方：${mdSel}<div class="s" style="margin-top:4px">「推奨」は予約の見込み件数（予約カーブ）・入力済みの日の不足・未入力の多さから選んだ週です。「先頭の週から」は推奨ではない仮置きです。週は手で変えられます（変えると「手動」になります）。担当者は、休みを避け、他店の出勤予定は外した場合の影響を見て選びます。</div>
   <div style="margin:6px 0"><span class="s">候補（外すと選ばれません）</span><br>${poolHtml}</div>${det}</div>
   <div class="glbox"><b>${dm.replace('-','年')}月の日別の案</b>（${scns.find(x=>x[0]===sc)[1]}）<div style="overflow-x:auto"><table class="glt"><tr><th>日</th><th>GL</th><th>必要</th><th>入力済みの出勤</th><th>暫定の提案</th><th>残る不足</th><th>状態</th></tr>${days}</table></div></div>
   ${glScnHtml()}
+  ${glFcHtml(run)}
   ${glCostBlock()}
   <div class="glbox"><b>高松バイト個人の勤務条件</b><span class="s">（別チャットで整理した内容をここへ。空欄は未設定＝未判定）</span>
   <table class="glt"><tr><th>名前</th><th>連勤上限（日）</th><th>月の時間上限</th><th>月の給与上限（円）</th><th>1回の最短（時間）</th><th>勤務不可の曜日（例 月木／なし）</th><th>状態</th></tr>${pc}</table>

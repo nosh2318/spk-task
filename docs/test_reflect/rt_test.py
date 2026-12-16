@@ -195,6 +195,12 @@ with sync_playwright() as pw:
     seed();sql("truncate audit_log restart identity")
     sid,ch,groups=make()
     gu=[g for g in groups if any(c['op']=='update' for c in groups[g])]
+    if not gu:   # いまの案に「元の店の出勤を外す」行が無い場合は、切り離し環境の中にだけ元の店の出勤(●)を足して案を作り直す
+        g0=[g for g in groups if g.startswith('gl:')][0];c0=[c for c in groups[g0] if c['store']=='bt'][0]
+        for tb,nm in [('nha_shifts','齋藤'),('shifts','武山 雄人'),('nha_shifts','大下')]:   # 誰が担当になっても元の店に出勤がある状態にする（切り離し環境だけ）
+            sql(f"insert into {tb}(date,staff_name,symbol,start_time,end_time,memo,status) values(%s,%s,'●','','','','確定') on conflict do nothing",c0['date'],nm)
+        pg.evaluate('loadAll()');pg.wait_for_timeout(9000)
+        sid,ch,groups=make();gu=[g for g in groups if any(c['op']=='update' for c in groups[g])]
     check('T7 変更(update)を含むグループがある',len(gu)>=1,str(gu[:2]))
     ug=gu[0];uc=[c for c in groups[ug] if c['op']=='update'][0]
     utb={'bt':'bt_shifts','nha':'nha_shifts','spk':'shifts'}[uc['store']]
@@ -209,6 +215,7 @@ with sync_playwright() as pw:
     check('T7 そのグループの他の行も書かれていない',len(wroteU)==0,str(len(wroteU)))
     # ---- T8 トークン期限切れ
     seed();sql("truncate audit_log restart identity")
+    pg.evaluate('loadAll()');pg.wait_for_timeout(9000)   # 画面の読み込み済みデータを、作り直した検証用DBに合わせる
     sid,ch,groups=make();base=snap();sql("truncate audit_log restart identity")
     pg.evaluate("localStorage.setItem('shifthub_tokB',JSON.stringify({access_token:'x',refresh_token:'r',expires_at:%d}))"%(int(time.time())-100))
     try:pg.evaluate(f"glReflect({sid})")
@@ -226,7 +233,8 @@ with sync_playwright() as pw:
     ctl(b401_after=pre_n+2)
     rep=reflect();ctl(reset=1)
     rr=[r for r in rep if r['g']==gl2][0]
-    st=pg.evaluate(f"glScnList.find(x=>x.id=={sid}).result.reflect['{gl2}'].state")
+    print('T8DBG',gl2,rr,len(groups[gl2]),[ (c['store'],c['op']) for c in groups[gl2]][:8],pre_n)
+    st=pg.evaluate(f"(glScnList.find(x=>x.id=={sid}).result.reflect||{{}})['{gl2}']?.state")
     mk=f"高松応援 #{sid}-{gl2.replace('gl:','')}"
     left=len(sql("select 1 from bt_shifts where memo=%s",mk))
     check('T8b 途中で期限切れ→戻せない行は残り、状態は partial と記録（rolledback と偽らない）',st=='partial' and left>=1,f'{st} 残り{left} {rr["st"][:40]}')
@@ -240,6 +248,15 @@ with sync_playwright() as pw:
     check('T9 反映した記録の欄が出る','反映した記録' in html and 'この反映を戻す' in html)
     pg.evaluate("GL_REFLECT_ENABLED=false");html=pg.evaluate("glScnHtml()")
     check('T9 無効の間は反映ボタンも戻すボタンも出ない','確定して出勤簿へ反映（' not in html and '<button class="btn btn-ghost" onclick="glUndoDone' not in html and 'まだ使えません' in html)
+    # ---- T10 予約の先読み（読取のみ・画面描画）
+    pg.wait_for_timeout(2000)
+    r=pg.evaluate("(()=>{const f=glFcGet();if(!f||!f.ok)return {ok:false,msg:f&&f.msg,st:btResState};const h=glFcHtml(null);return {ok:true,n:f.n,days:f.days.length,F30:f.F[30],F60:f.F[60],html:h.length,hasWeek:h.includes('今日から7日ずつ'),hasMonth:h.includes('月ごとの送迎車1台・2台の比較'),hasHour:h.includes('時間帯別の必要人数'),hasCost:h.includes('車両の費用は未設定'),lv:f.days.filter(d=>d.m==='level').length,nan:JSON.stringify(f.days).includes('null')&&false}})()")
+    check('T10 予約の先読みが作れる（予約カーブ・184日分）',r.get('ok') and r['days']==184 and r['n']>=400,str({k:r.get(k) for k in ('n','days','F30','F60','msg','st')}))
+    check('T10 週・月・時間帯の3つの表と「車両費は未設定」の注記が出る',r.get('hasWeek') and r.get('hasMonth') and r.get('hasHour') and r.get('hasCost'),str(r))
+    r2=pg.evaluate("(()=>{const f=glFcGet();return f.days.every(d=>isFinite(d.ev)&&d.hours.every(h=>isFinite(h.uLo)&&isFinite(h.uHi)&&h.uLo<=h.uHi+1e-9))})()")
+    check('T10 全日の見込みが数値で、相乗り下限≦上限',r2)
+    r3=pg.evaluate("(()=>{const a=glFcBy();const b=Object.keys(a).length;return [b,glBlockScore(curMonth,0,glResBy()).sc]})()")
+    check('T10 週の推奨に先読みが使われる',r3[0]==184,str(r3))
     check('本番への書込は一度もなかった',not violations,str(violations))
     check('画面エラーなし',not [e for e in errs],str(errs[:2]))
     b.close()
