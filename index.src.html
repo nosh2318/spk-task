@@ -1389,8 +1389,12 @@ const TASK_META={DEL:{c:"#2563eb",bg:"#eff6ff"},PU:{c:"#059669",bg:"#ecfdf5"},"�
 // ★ 「その他タブ」（手動タスク）で選択可能な種類。既存DEL/COL/事前駐車はreservation由来と区別するため manual===true フラグで識別する
 const OTHER_TASK_TYPES=["DEL","COL","事前駐車","乗捨回収","送迎","入庫","引取","移動","休憩","その他"];
 // ★2026-10-22 「翌日対応」(前日はグレー・翌日に表示を移す。日付は不動=changed_json._nextDayWash)の対象。洗車に加え乗捨回収(翌朝回収の場面あり)
-const NEXTDAY_TYPES=["洗車","乗捨回収"];const isNextDayType=t=>!!t&&NEXTDAY_TYPES.includes(t.type);
-const nextDayShownLabel=t=>t&&t.type==="乗捨回収"?"🚛前日分の回収":"🔥当日洗車（優先）";
+const NEXTDAY_TYPES=["洗車","乗捨回収","事前駐車"];
+/* ★2026-12-16 事前駐車: DEL担当=無人で自動作成した分(_changed._preParkOf)だけが対象。標準=DEL当日(前日に置いて_nextDayWash=trueで当日表示)、フラグOFF=前日対応。手動の事前駐車は対象外。 */
+const isPreParkAuto=t=>!!t&&t.type==="事前駐車"&&!!(t._changed&&t._changed._preParkOf);
+const isNextDayType=t=>!!t&&(t.type==="事前駐車"?isPreParkAuto(t):NEXTDAY_TYPES.includes(t.type));
+const nextDayShownLabel=t=>t&&t.type==="乗捨回収"?"🚛前日分の回収":(t&&t.type==="事前駐車"?"🅿️当日の事前駐車":"🔥当日洗車（優先）");
+const nextDayConfirmMsg=(t,on)=>t.type==="事前駐車"?(on?"この事前駐車をDEL当日対応に戻しますか？":"この事前駐車を前日対応に切り替えますか？\n（前日のタスクとして表示されます）"):t.type==="乗捨回収"?(on?"この乗捨回収を翌日対応に切り替えますか？\n（この日はグレー表示になり、翌日のタスクに表示されます）":"この乗捨回収を元の日に戻しますか？"):(on?"この洗車を翌日（貸出当日）対応に切り替えますか？\n（前日はグレー表示になり、貸出当日に「当日貸出洗車」として表示されます）":"この洗車を前日対応に戻しますか？");
 // ★ 2026-08-02 タスクごと（DEL/COL/引取/入庫）の目的地までの移動手段（武山さん要望）
 // ドロップダウンの選択肢＝送迎/徒歩/自転車/電動自転車/電動KB/地下鉄/JR/バス。送迎は送迎者(氏名)を指名。
 const MOVE_MEANS=["送迎","徒歩","自転車","電動自転車","電動KB","地下鉄","JR","バス","公共交通"];
@@ -18009,12 +18013,38 @@ function OPScreen({reservations,today,shifts,fleet,onFleetChange,onClose,onGoFle
     }catch(e){console.error("[syncDropRecover]",e);}
     _notifyTopChange();
   };
+  /* ★2026-12-16 DEL担当=無人 → 事前駐車タスクを紐づけて自動作成（標準=DEL当日表示。前日対応は事前駐車の「翌日対応/前日に戻す」ボタンで切替）。
+     実体は前日(selDate-1)に置き _nextDayWash=true(=貸出当日に表示)。既存の同IDがあれば触らない(人の入力優先)。無人を外したら未完了分だけ墓標。 */
+  const syncPreParkTask=async(t,newAssignee)=>{
+    if(!t||t.type!=="DEL"||!sb)return;
+    const ppId="pp-"+t._id;const prev=dOff(selDate,-1);
+    try{
+      const{data:exRows}=await sb.from("tasks").select("_id,deleted,done,date").eq("_id",ppId).limit(1);
+      const ex=(exRows&&exRows[0])||null;
+      if(newAssignee==="無人"){
+        if(ex&&!ex.deleted)return;
+        const pl=t.place||"";
+        const pt={_id:ppId,type:"事前駐車",time:"",name:t.name||"",people:0,place:pl,vehicle:t.vehicle||"",assignedVehicle:t.assignedVehicle||"",plateNo:t.plateNo||"",reservationId:"",ota:"",tel:"",mail:"",done:false,assignee:"",flight:"",returnDate:"",returnTime:"",returnType:"",colPlace:"",insurance:"",opts:{b:0,c:0,j:0},yakkan:false,line:false,payment:false,manual:true,_taskDate:prev,timeChange:"",typeChange:"",_nextDayWash:true,_nextDayWashAt:new Date().toISOString(),_changed:{_preParkOf:t._id,_preParkRid:t.reservationId||""}};
+        selfUpdateRef.current[prev]=Date.now();
+        await DB.updateTask(pt,prev);
+        if(ex&&ex.deleted){try{await sb.from("tasks").update({deleted:false}).eq("_id",ppId);}catch(e){}}
+        selfUpdateRef.current[prev]=Date.now();
+      }else if(ex&&!ex.deleted&&!ex.done){
+        selfUpdateRef.current[ex.date]=Date.now();
+        setNextDayWashOverlay(ov=>ov.filter(x=>x._id!==ppId));
+        await DB.deleteTask(ppId,ex.date);
+        selfUpdateRef.current[ex.date]=Date.now();
+      }
+    }catch(e){console.error("[syncPreParkTask]",e);}
+    setTimeout(()=>{if(loadNextDayWashOverlay)loadNextDayWashOverlay(selDate);},300);
+    _notifyTopChange();
+  };
   /* ★2026-07-12 洗車「翌日対応」トグル: _nextDayWashフラグを立て/外すだけ(その洗車タスク1件のchanged_jsonを部分更新・日付/_taskDateは不動)。
      ONで「当日貸出洗車」(貸出日=前日+1に表示)へ、OFFで前日対応に戻る。オーバーレイ(前日実在)分は実日付=_srcDateへ書く。 */
   const toggleNextDayWash=async(t)=>{
     if(!isNextDayType(t))return;
     const turningOn=!t._nextDayWash;
-    if(!window.confirm(t.type==="乗捨回収"?(turningOn?"この乗捨回収を翌日対応に切り替えますか？\n（この日はグレー表示になり、翌日のタスクに表示されます）":"この乗捨回収を元の日に戻しますか？"):(turningOn?"この洗車を翌日（貸出当日）対応に切り替えますか？\n（前日はグレー表示になり、貸出当日に「当日貸出洗車」として表示されます）":"この洗車を前日対応に戻しますか？")))return;
+    if(!window.confirm(nextDayConfirmMsg(t,turningOn)))return;
     const realDate=t._nextDayWashShown?(t._srcDate||dOff(selDate,-1)):selDate; /* オーバーレイは前日が実日付 */
     const nt={...t,_nextDayWash:turningOn,_nextDayWashAt:turningOn?new Date().toISOString():""};
     delete nt._nextDayWashShown;delete nt._srcDate;
@@ -18612,7 +18642,7 @@ function OPScreen({reservations,today,shifts,fleet,onFleetChange,onClose,onGoFle
       {sheetFilter==="other"&&(()=>{
         const isMob=window.innerWidth<=768;
         // 手動タスクのみ表示（reservation由来のDEL/COL/洗車は除外）
-        /* ★2026-10-22 翌日対応で前日から来た乗捨回収(オーバーレイ)も合流(_idでdedup・オーバーレイ優先) */const _ovDR=nextDayWashOverlay.filter(t=>t.type==="乗捨回収");const _ovDRIds=new Set(_ovDR.map(t=>t._id));const otherTasks=[...tasks.filter(t=>!_ovDRIds.has(t._id)),..._ovDR].filter(t=>(OTHER_TASK_TYPES.includes(t.type)||OTHER_TASK_TYPES_LEGACY.includes(t.type))&&(t.manual===true||String(t._id||"").startsWith("other_")));
+        /* ★2026-10-22 翌日対応で前日から来た乗捨回収(オーバーレイ)も合流(_idでdedup・オーバーレイ優先) */const _ovDR=nextDayWashOverlay.filter(t=>t.type==="乗捨回収"||isPreParkAuto(t));const _ovDRIds=new Set(_ovDR.map(t=>t._id));const otherTasks=[...tasks.filter(t=>!_ovDRIds.has(t._id)),..._ovDR].filter(t=>(OTHER_TASK_TYPES.includes(t.type)||OTHER_TASK_TYPES_LEGACY.includes(t.type))&&(t.manual===true||String(t._id||"").startsWith("other_")));
         const doneC=otherTasks.filter(t=>t.done).length;
         const addOtherTask=()=>{
           if(!otherAddType){alert("タスク種類を選択してください");return;}
@@ -18933,7 +18963,7 @@ function OPScreen({reservations,today,shifts,fleet,onFleetChange,onClose,onGoFle
                 </React.Fragment>}
               </div></td>
               <td style={{...cellS,background:(()=>{const n=t.assignee;if(!n||n==="乗り捨て"||n==="無人")return rowBg;const P=["#ffd1d1","#d1e5ff","#d3f5d3","#fff0bf","#e6d1f7","#c4f2ec","#ffe0c4","#ffd1ec","#e2f0bf","#cfd6f7","#f7cfd8","#c4eef7"];let idx=activeMembers.indexOf(n);if(idx<0){let h=0;for(let i=0;i<n.length;i++)h=(h*31+n.charCodeAt(i))>>>0;idx=h;}return P[idx%P.length];})(),boxShadow:t._approvedAt?"inset 0 0 0 3px #f59e0b":undefined}} title={t._approvedAt?("🙋 バイトが承認して引き受け"+(t._approvedBy?"："+t._approvedBy:"")):undefined}>{t._approvedAt&&<span style={{fontSize:8,fontWeight:900,color:"#b45309"}}>🙋承認 </span>}{/* 担当はマスター表で直接変更可・担当者ごとに区別しやすい優しいパステル12色。承認引き受けは橙リング */}
-                <select value={assignMembers.includes(t.assignee)?t.assignee:["乗り捨て","無人"].includes(t.assignee)?t.assignee:t.assignee?"__custom":""} onClick={e=>e.stopPropagation()} onChange={e=>{e.stopPropagation();const v=e.target.value;if(v==="__other"){_save(t._id,mark({...t,_assigneeCustom:true,assignee:""},"assignee"));return;}setTimeout(()=>{if(!window.confirm("担当を「"+(v||"未割当")+"」に変更しますか？"+(v==="乗り捨て"&&t.assignee!=="乗り捨て"?"\n（「乗捨回収」タスクを自動で作成します）":"")))return;_save(t._id,mark({...t,assignee:v,_assigneeCustom:false},"assignee"));if(v==="乗り捨て"||t.assignee==="乗り捨て")syncDropRecover(t,v);},50);}} style={{border:"none",background:"transparent",fontSize:9,width:"100%",padding:0,color:t.assignee?"#111":"#ccc",fontWeight:600}}>
+                <select value={assignMembers.includes(t.assignee)?t.assignee:["乗り捨て","無人"].includes(t.assignee)?t.assignee:t.assignee?"__custom":""} onClick={e=>e.stopPropagation()} onChange={e=>{e.stopPropagation();const v=e.target.value;if(v==="__other"){_save(t._id,mark({...t,_assigneeCustom:true,assignee:""},"assignee"));return;}setTimeout(()=>{if(!window.confirm("担当を「"+(v||"未割当")+"」に変更しますか？"+(v==="乗り捨て"&&t.assignee!=="乗り捨て"?"\n（「乗捨回収」タスクを自動で作成します）":"")+(v==="無人"&&t.assignee!=="無人"&&t.type==="DEL"?"\n（「事前駐車」タスクをDEL当日に自動で作成します）":"")))return;_save(t._id,mark({...t,assignee:v,_assigneeCustom:false},"assignee"));if(v==="乗り捨て"||t.assignee==="乗り捨て")syncDropRecover(t,v);if(v==="無人"||t.assignee==="無人")syncPreParkTask(t,v);},50);}} style={{border:"none",background:"transparent",fontSize:9,width:"100%",padding:0,color:t.assignee?"#111":"#ccc",fontWeight:600}}>
                   <option value="">-</option>{assignMembers.map(m=><option key={m}>{m}</option>)}<option value="乗り捨て">乗り捨て</option><option value="無人">無人</option><option value="__other">その他...</option>{t.assignee&&!assignMembers.includes(t.assignee)&&!["乗り捨て","無人"].includes(t.assignee)&&<option value="__custom">{t.assignee}</option>}
                 </select>
                 <AckMark tid={t._id} who={t.assignee}/>
@@ -24863,7 +24893,7 @@ function App(){
   const topToggleWash=useCallback(async(t)=>{
     if(!isNextDayType(t)||!sb)return;
     const turningOn=!t._nextDayWash;
-    if(!window.confirm(t.type==="乗捨回収"?(turningOn?"この乗捨回収を翌日対応に切り替えますか？\n（この日はグレー表示になり、翌日のタスクに表示されます）":"この乗捨回収を元の日に戻しますか？"):(turningOn?"この洗車を翌日（貸出当日）対応に切り替えますか？\n（前日はグレー表示になり、貸出当日に「当日貸出洗車」として表示されます）":"この洗車を前日対応に戻しますか？")))return;
+    if(!window.confirm(nextDayConfirmMsg(t,turningOn)))return;
     try{
       const cur=await sb.from("tasks").select("changed_json").eq("_id",t._id).maybeSingle();
       let cj={};try{cj=JSON.parse((cur&&cur.data&&cur.data.changed_json)||"{}");}catch(e){}
@@ -27115,7 +27145,7 @@ function VehicleRankingTab({vehicles,data,fleet,store}){
     </details>
   </div>;
 }
-const APP_VERSION="v4.7.790";
+const APP_VERSION="v4.7.791";
 // ★ 2026-05-11: APP起動時にDBへ現在バージョンを記録（GAS監視→Slack通知用）
 setTimeout(async function(){
   try{
