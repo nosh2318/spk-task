@@ -830,9 +830,9 @@ let GL=(function(){let s={};try{s=JSON.parse(localStorage.getItem(GL_KEY)||'{}')
   s.vals=s.vals||{};s.pool=s.pool||{'齊藤竣一':true,'武山雄人':true,'大下紀孝':true,'廣瀬公平':false};s.weekSel=s.weekSel||{};s.mode=s.mode||{};s.person=s.person||{};s.view=s.view||'all';s.scn=s.scn||'3';return s;})();
 function glSave(){try{localStorage.setItem(GL_KEY,JSON.stringify(GL));}catch(e){}}
 function glv(k){const o=GL.vals[k];return o?o:{v:GL_DEF[k].v,st:GL_DEF[k].st};}
-function glSet(k,txt){const t=String(txt).trim();if(t===''){GL.vals[k]={v:null,st:'unset'};}else{const n=Number(t);GL.vals[k]={v:isNaN(n)?t:n,st:'set'};}glSave();render();}
-function glReset(){GL.vals={};GL.weekSel={};GL.mode={};GL.person={};glSave();render();}
-function glPool(n,on){GL.pool[n]=!!on;glSave();render();}
+function glSet(k,txt){const t=String(txt).trim();if(t===''){GL.vals[k]={v:null,st:'unset'};}else{const n=Number(t);GL.vals[k]={v:isNaN(n)?t:n,st:'set'};}glSave();const o=GL.vals[k];glShPush(['g',k],o.v,o.st==='unset');render();}
+function glReset(){GL.weekSel={};GL.mode={};glSave();render();}
+function glPool(n,on){GL.pool[n]=!!on;glSave();glShPush(['o',n],!!on,false);render();}
 function glView(v){GL.view=v;glSave();render();}
 function glScn(v){GL.scn=v;glSave();render();}
 function glMode(sc,m){GL.mode[sc]=m;glSave();render();}
@@ -840,8 +840,37 @@ function glWeek(sc,ym,i,on){GL.mode[sc]='manual';GL.weekSel[sc]=GL.weekSel[sc]||
 function glPerson(nm){return GL.person[nm]=GL.person[nm]||{consec:null,maxH:null,maxPay:null,minH:null,offDow:null};}
 function glPSet(nm,f,txt){const t=String(txt).trim();const p=glPerson(nm);
   if(f==='offDow'){if(t==='')p.offDow=null;else if(t==='なし')p.offDow=[];else p.offDow=[...new Set([...t].filter(c=>DOWN.indexOf(c)>=0).map(c=>DOWN.indexOf(c)))];}
-  else p[f]=t===''?null:(isNaN(Number(t))?null:Number(t));glSave();render();}
+  else p[f]=t===''?null:(isNaN(Number(t))?null:Number(t));glSave();glShPush(['p',nm,f],p[f],p[f]==null);render();}
 function glPUnset(nm){const p=glPerson(nm);const o=[];GL_PFIELDS.forEach(([f,l])=>{if(p[f]==null)o.push(l);});if(p.offDow==null)o.push('勤務不可の曜日');return o;}
+/* 共有保存：条件は1件ずつ shifthub_conditions（main）へ。未設定は state=unset・value=null。仮置き値は保存しない。 */
+let glShState='none',glShRows={},glShErr='';
+function glShKey(t){return t[0]==='g'?'bt.'+t[1]:t[0]==='p'?'person.'+t[1]+'.'+t[2]:'pool.'+t[1];}
+async function glShLoad(){
+  if(glShState==='loading'||glShState==='ok')return;
+  if(!tokenFor('A')){glShState='noauth';return;}
+  glShState='loading';
+  try{
+    const rows=await sbGetAll('A','shifthub_conditions?select=*&deleted=eq.false&valid_to=is.null&kind=eq.base&store=eq.bt&order=id');
+    glShRows={};rows.forEach(r=>{glShRows[r.key]=r;});
+    rows.forEach(r=>{const k=r.key;const set=r.state==='set'&&r.value!=null;
+      if(k.indexOf('bt.')===0){const g=k.slice(3);if(GL_DEF[g])GL.vals[g]=set?{v:r.value,st:'set'}:{v:null,st:'unset'};}
+      else if(k.indexOf('person.')===0){const a=k.split('.');const f=a.pop();a.shift();const nm=a.join('.');const pp=glPerson(nm);pp[f]=set?r.value:null;}
+      else if(k.indexOf('pool.')===0){if(set)GL.pool[k.slice(5)]=!!r.value;}});
+    glSave();glShState='ok';glShErr='';
+  }catch(e){glShState='err';glShErr=String(e.message||e);}
+  render();
+}
+async function glShPush(t,val,unset){
+  if(!tokenFor('A')){glShState='noauth';return;}
+  const key=glShKey(t);const body={state:unset?'unset':'set',value:unset?null:val};
+  try{
+    const ex=glShRows[key];
+    if(ex){const r=await fetch(PROJ.A.url+'/rest/v1/shifthub_conditions?id=eq.'+ex.id,{method:'PATCH',headers:Object.assign({},hdr('A'),{'Prefer':'return=representation'}),body:JSON.stringify(Object.assign({source:'shift-hub'},body))});
+      if(!r.ok)throw new Error('HTTP '+r.status);const j=await r.json();if(j&&j[0])glShRows[key]=j[0];}
+    else{const j=await sbPost('A','shifthub_conditions',Object.assign({kind:'base',store:'bt',key:key,source:'shift-hub'},body));if(j&&j[0])glShRows[key]=j[0];}
+    glShErr='';toast('共有に保存しました');
+  }catch(e){glShErr=String(e.message||e);toast('共有への保存に失敗：画面の値はこの端末にだけ残っています');}
+}
 function glFirstN(sc){if(sc==='c')return[1,0,1,0];const n=+sc;return[0,1,2,3].map(i=>i<n?1:0);}
 function glBlocks(ym){const di=daysIn(ym);return[[1,7],[8,14],[15,21],[22,di]];}
 function jstToday(){return new Date(Date.now()+9*3600e3).toISOString().slice(0,10);}
@@ -1030,7 +1059,7 @@ function glEffect(k){return {trip_cost:'出張費は費用に含めていませ�
 function glHtml(){
   const months=glMonths();const scns=GL_SCN;
   if(storeStatus(STORES[2])!=='ok')return '<div class="glbox" style="color:#b91c1c;font-weight:700">高松の出勤簿が取得できていないため、比較できません（上部で高松にログインしてください）。</div>';
-  glLoadRes();
+  glLoadRes();glShLoad();
   const runs={};scns.forEach(([k])=>runs[k]=glRun(k,months));
   const V=GL.view;
   const vsel=`<select onchange="glView(this.value)"><option value="all"${V==='all'?' selected':''}>6か月まとめて</option>${months.map(m=>`<option value="${m}"${V===m?' selected':''}>${m.replace('-','年')}月</option>`).join('')}</select>`;
@@ -1093,7 +1122,7 @@ function glHtml(){
   <div class="glbox"><b>高松バイト個人の勤務条件</b><span class="s">（別チャットで整理した内容をここへ。空欄は未設定＝未判定）</span>
   <table class="glt"><tr><th>名前</th><th>連勤上限（日）</th><th>月の時間上限</th><th>月の給与上限（円）</th><th>1回の最短（時間）</th><th>勤務不可の曜日（例 月木／なし）</th><th>状態</th></tr>${pc}</table>
   <div class="s">個人の休み（公・希・有・欠）と「希:◯◯-◯◯」のメモ（その時間は入れない）は出勤簿から自動で読んでいます。</div></div>
-  <div class="glbox"><b>全体の基本条件</b>　<button class="btn btn-ghost" onclick="glReset()">既定に戻す</button>
+  <div class="glbox"><b>全体の基本条件</b>　<button class="btn btn-ghost" onclick="glReset()">週の選択を戻す</button>　<span class="s">条件の共有：'+(glShState==='ok'?'共有済み（入力すると全員に反映）':glShState==='loading'?'読込中':glShState==='noauth'?'未ログインのためこの端末だけ':glShState==='err'?'読込失敗（'+glShErr+'）この端末だけ':'未読込')+'</span>
   <table class="glt gl2"><tr><th>条件</th><th>値</th><th>状態</th><th>出所・備考</th></tr>${cond}</table>
   <div class="s">営業 8:00〜20:00・ピーク9〜10時・最終送迎18:50・9席ハイエース1台は固定の前提です（2台目は導入日未定のため別案）。</div></div>
   <div class="glbox"><b>未確認・未設定の一覧</b>（この間は「制限なし」とは扱いません）<ul class="glul">${un.map(i=>`<li><b>${esc(i.l)}</b><br><span class="s">${esc(i.eff)}</span></li>`).join('')}</ul></div>
