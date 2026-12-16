@@ -231,6 +231,9 @@ const WK=['日','月','火','水','木','金','土'];
 // 表示・集約用のキーだけ統一し、DB の氏名は書き換えない（出勤簿へ書き戻す時は raw を使う）。
 const NAME_CANON={'齋藤':'齊藤竣一','斉藤竣一':'齊藤竣一','斉藤':'齊藤竣一','齊藤':'齊藤竣一'};
 function cn(n){return NAME_CANON[n]||n;}
+// 予定の横断集約キー（全員対象・店ごとの表記は変えない）：空白除去＋姓だけの表記を同じ人へ。表示名・DB は変更しない。
+const AGG_ALIAS={'大下':'大下紀孝','廣瀬':'廣瀬公平'};
+function aggKey(n){const k=cn(String(n||'')).replace(/[\s\u3000]+/g,'');return AGG_ALIAS[k]||k;}
 function canonKeys(o){const out={};Object.keys(o||{}).forEach(k=>{const c=cn(k);out[c]=Object.assign(out[c]||{},o[k]);});return out;}
 
 let curMonth=MONTHS[4]; // 当月（MONTHS は4か月前〜6か月先）
@@ -508,7 +511,7 @@ function hoursOf(c,defH){
 // ★ 給与タブ「予算（シフト）」と同一の集計を当月(curMonth)分のみ行う（再集計でなく給与タブと同じ式）
 function storeCost(stKey,data,defH,editable,ym){
   ym=ym||curMonth;
-  let wage=0,trans=0,days=0,hours=0;
+  let wage=0,trans=0,days=0,hours=0,absDays=0,absAmt=0,planDays=0,planAmt=0;
   const staff=staffByStore[stKey]||[];
   staff.forEach(s=>{
     if(isStaffHidden(stKey,s.name))return;
@@ -523,11 +526,15 @@ function storeCost(stKey,data,defH,editable,ym){
       days++;mDays++;
       const h=editable?cellHours(c,cfgHours(stKey,s.name)):hoursOf(c,defH);
       hours+=h;
+      let dayAmt=s.trans;
       if(!isMonthly){
         const w=editable?cfgWage(stKey,s.name):getWageForDate(stKey,s.name,dn,s.wage);
-        if(w>0)wage+=h*w;
+        if(w>0){wage+=h*w;dayAmt+=h*w;}
       }
       trans+=s.trans;
+      // 注意表示用（金額は変えない）：欠勤の日・未確定（計画/申請/調整中）の日も予算には入っている
+      if(c.symbol==='欠'){absDays++;absAmt+=dayAmt;}
+      else if(c.plan){planDays++;planAmt+=dayAmt;}
     });
     if(isMonthly&&mDays>0)wage+=s.monthly;
   });
@@ -537,7 +544,7 @@ function storeCost(stKey,data,defH,editable,ym){
     const b=laborBudgetByStore[stKey]&&laborBudgetByStore[stKey][ym];
     if(b!=null&&!isNaN(b)){total=b;fromBox=true;}
   }
-  return {wage:Math.round(wage),trans,days,hours,total,fromBox};
+  return {wage:Math.round(wage),trans,days,hours,total,fromBox,absDays,absAmt:Math.round(absAmt),planDays,planAmt:Math.round(planAmt)};
 }
 function gridHtml(stKey,editable){
   const data=editable?(simByStore[stKey]||{}):(masterByStore[stKey]||{});
@@ -606,29 +613,34 @@ function renderLoadState(){
     return `<span class="pill ${stt==='ok'?'ok':'ng'}"><span class="d"></span>${st.label} ${txt}</span>`;
   }).join('');
 }
+let crossPpl={};
 function crossPeople(){
   const mp=new Map();
   STORES.forEach(st=>{
     if(storeStatus(st)!=='ok')return;
     (staffByStore[st.key]||[]).forEach(s=>{
-      const e=mp.get(s.name)||{name:s.name,types:new Set(),stores:[]};
+      const k=aggKey(s.name);
+      const e=mp.get(k)||{key:k,label:s.name,types:new Set(),stores:[],names:{}};
+      if(s.name.length>e.label.length)e.label=s.name;
       if(s.type)e.types.add(s.type);
       if(e.stores.indexOf(st.key)<0)e.stores.push(st.key);
-      mp.set(s.name,e);
+      (e.names[st.key]=e.names[st.key]||[]).push(s.name);
+      mp.set(k,e);
     });
+    // 名簿に無いが出勤簿にだけいる人（staffByStore に補完済み）も上で含まれる
   });
+  crossPpl={};mp.forEach((v,k)=>{crossPpl[k]=v;});
   let arr=[...mp.values()];
   if(!crossAll)arr=arr.filter(e=>e.types.has('正社員')||e.stores.length>=2);
-  arr.sort((a,b)=>{const ra=a.types.has('正社員')?0:1,rb=b.types.has('正社員')?0:1;return ra-rb||a.name.localeCompare(b.name,'ja');});
+  arr.sort((a,b)=>{const ra=a.types.has('正社員')?0:1,rb=b.types.has('正社員')?0:1;return ra-rb||a.label.localeCompare(b.label,'ja');});
   return arr;
 }
-// 1人・1日分：どの店で何が入っているか（未取得の店は「未取得」）
-function crossCell(name,dt){
+// 1人・1日分：どの店で何が入っているか（未取得の店は「未取得」）。店ごとの表記違いの名前をすべて見る
+function crossCell(p,dt){
   const ent=[];let unknown=false;
   STORES.forEach(st=>{
     if(storeStatus(st)!=='ok'){unknown=true;return;}
-    const row=(masterByStore[st.key]||{})[name];const c=row&&row[dt];
-    if(c&&c.symbol)ent.push({st,c});
+    (p.names[st.key]||[]).forEach(nm=>{const row=(masterByStore[st.key]||{})[nm];const c=row&&row[dt];if(c&&c.symbol)ent.push({st,c,nm});});
   });
   return {ent,unknown};
 }
@@ -643,10 +655,10 @@ function crossHtml(){
   COLS.forEach(co=>{head+=`<th id="xhd-${co.key}" class="dcol ${co.w===0?'sun':co.w===6?'sat':''}${co.d===1?' mstart':''}">${co.d===1?`<span class="mlabel">${+co.ym.slice(5)}月</span>`:''}${co.d}<br><span style="font-size:8px">${WK[co.w]}</span></th>`;});
   let body='';
   people.forEach(p=>{
-    const enc=encodeURIComponent(p.name);
+    const enc=encodeURIComponent(p.key);
     let tds='';
     COLS.forEach(co=>{
-      const {ent,unknown}=crossCell(p.name,co.key);
+      const {ent,unknown}=crossCell(p,co.key);
       const work=ent.filter(e=>e.c.symbol==='●');
       const other=ent.filter(e=>e.c.symbol!=='●');
       let cls='cell'+(co.w===0?' sun':co.w===6?' sat':'')+(co.d===1?' mstart':'');
@@ -662,11 +674,12 @@ function crossHtml(){
       tds+=`<td class="${cls}" style="${style}" title="${tip}" onclick="crossInfo('${enc}','${co.key}')">${txt}</td>`;
     });
     const dots=p.stores.map(k=>{const st=STORES.find(x=>x.key===k);return `<span style="display:inline-block;width:8px;height:8px;border-radius:50%;background:${st.color};margin-right:2px" title="${st.label}の名簿"></span>`;}).join('');
-    body+=`<tr><td class="nm"><div class="nmw">${esc(p.name)} ${dots}<br><span class="wg">${[...p.types].join('/')||'-'}・名簿：${p.stores.map(k=>STORES.find(x=>x.key===k).label).join('・')}</span></div></td>${tds}</tr>`;
+    const vars=p.stores.map(k=>STORES.find(x=>x.key===k).label+'「'+[...new Set(p.names[k])].join('・')+'」').join(' ');
+    body+=`<tr><td class="nm"><div class="nmw">${esc(p.label)} ${dots}<br><span class="wg" title="${esc(vars)}">${[...p.types].join('/')||'-'}・${p.stores.map(k=>STORES.find(x=>x.key===k).label).join('・')}${new Set(Object.values(p.names).flat()).size>1?'・表記違いを集約':''}</span></div></td>${tds}</tr>`;
   });
   if(!people.length)body=`<tr><td class="nm"><div class="nmw">該当者なし</div></td></tr>`;
   const tog=`<label style="font-size:12px;font-weight:700;color:#475569;display:inline-flex;gap:5px;align-items:center;margin-bottom:8px"><input type="checkbox" ${crossAll?'checked':''} onchange="toggleCrossAll(this.checked)">アルバイトも表示（初期は正社員と、複数の店の名簿にいる人のみ）</label>`;
-  const nt=`<div style="font-size:11px;color:#64748b;margin-bottom:8px">氏名の統一は「齊藤竣一」のみです。それ以外の表記違い（例：大下／大下紀孝、武山 雄人／武山雄人、廣瀬／廣瀬公平）は別の行になります。</div>`;
+  const nt=`<div style="font-size:11px;color:#64748b;margin-bottom:8px">氏名の漢字を直すのは「齊藤竣一」だけです。大下・武山・廣瀬は店ごとの表記のまま、予定は同じ人として1行にまとめています（各店の表記は行の説明にマウスを置くと出ます）。</div>`;
   return warn+tog+nt+`<div class="store"><div class="gwrap"><table class="grid xc"><thead><tr>${head}</tr></thead><tbody>${body}</tbody></table></div></div>`;
 }
 function crossLegend(){
@@ -674,11 +687,13 @@ function crossLegend(){
   return `<div class="gbar"><div class="legend">${dots}<span><i style="background:#ede9fe;color:#6d28d9">出</i>出張（行き先は出勤簿の記号だけでは不明）</span><span><i style="background:#E8E8E8;color:#64748b">公</i>公休</span><span><i style="background:#FFF3CD;color:#b45309">希</i>希望休</span><span><i style="background:#fee2e2;color:#b91c1c">欠</i>欠勤</span><span><i class="cell plan" style="background:#fff">斜</i>未確定（計画・申請・調整中）</span><span><i style="background:#fff;border:1px solid #cbd5e1"> </i>空白＝未入力</span><span><i style="background:#f1f5f9;color:#9aa6b2">？</i>未取得</span><span><i style="background:#fee2e2;color:#b91c1c">⚠</i>同日に店をまたいだ矛盾</span><span style="color:#9aa6b2">配置提案：未実装（次の段階）</span></div></div>`;
 }
 function crossInfo(enc,dt){
-  const name=decodeURIComponent(enc);
+  const key=decodeURIComponent(enc);const p=crossPpl[key];const name=p?p.label:key;
   const lines=STORES.map(st=>{
     if(storeStatus(st)!=='ok')return `<div><b style="color:${st.color}">${st.label}</b>：未取得</div>`;
-    const row=(masterByStore[st.key]||{})[name];const c=row&&row[dt];
-    if(!c||!c.symbol)return `<div><b style="color:${st.color}">${st.label}</b>：未入力${(staffByStore[st.key]||[]).some(s=>s.name===name)?'':'（この店の名簿にいません）'}</div>`;
+    const nms=p?(p.names[st.key]||[]):[];
+    const hit=nms.map(nm=>{const row=(masterByStore[st.key]||{})[nm];return row&&row[dt];}).filter(c=>c&&c.symbol)[0];
+    const c=hit;
+    if(!c)return `<div><b style="color:${st.color}">${st.label}</b>：未入力${nms.length?'':'（この店の名簿にいません）'}</div>`;
     const m=SYM[c.symbol];
     return `<div><b style="color:${st.color}">${st.label}</b>：${m?m.l:esc(c.symbol)}${c.start&&c.end?'　'+esc(String(c.start).slice(0,5))+'〜'+esc(String(c.end).slice(0,5)):''}　<span style="color:#64748b">${c.plan?'未確定（'+esc(c.status||'計画')+'）':'確定'}</span></div>`;
   }).join('');
@@ -718,7 +733,9 @@ function render(){
         const cls='mcost'+(ym===curMonth?' on':'')+(c.fromBox?' box':'');
         const bErr=(tab!=='sim'&&!_patternMode&&st.settingsTbl&&!c.fromBox&&(loadState[st.key]||{}).budgetErr); // 給与の月次予算が読めなかった＝試算値を確定のように出さない
         const none=(c.days===0&&!c.fromBox)||bErr; // 出勤の入力が無い月・予算が未取得の月は¥0ではなく「－」
-        return `<span class="${cls}" onclick="setMonth('${ym}')" ${none?`title="${bErr?'給与の月次予算を取得できませんでした（再読込してください）':'この月はまだ出勤が入力されていません（¥0ではありません）'}"`:''}>${+ym.slice(5)}月 <b>${none?'－':yen(c.total)}</b></span>`;
+        const warn=(!none&&(c.absDays>0||c.planDays>0))?`欠勤${c.absDays}日（約${yen(c.absAmt)}）と未確定${c.planDays}日（約${yen(c.planAmt)}）も含む予定額です（実際の支払いとは別）。`:'';
+        const ttl=none?(bErr?'給与の月次予算を取得できませんでした（再読込してください）':'この月はまだ出勤が入力されていません（¥0ではありません）'):('予算（シフト予定）。'+warn+(c.fromBox?'':'給与タブの保存値が無いため、画面内の試算です。'));
+        return `<span class="${cls}" onclick="setMonth('${ym}')" title="${esc(ttl)}">${+ym.slice(5)}月 <b>${none?'－':yen(c.total)}</b>${warn?'<span style="color:#b45309">※</span>':''}</span>`;
       }).join('');
     }
     html+=`<div class="store"><div class="store-h"><span class="sdot" style="background:${st.color}"></span>${st.label}店`+
@@ -738,7 +755,7 @@ function render(){
   $('gbar').innerHTML=`<div class="gbar">${legend}${hideBar}</div>`;
   $('footmode').textContent=tab==='sim'?'モード：シミュレーション（保存は自動・マスター非干渉）':'モード：出勤簿ミラー';
   const _unk=STORES.filter(st=>storeStatus(st)!=='ok').map(st=>st.label);
-  $('foottot').textContent=(tab==='sim'?'シミュ ':'出勤簿 ')+(+curMonth.slice(5))+'月 バイト人件費合計 '+(_unk.length===STORES.length?'－':yen(grand))+(_unk.length?'（'+_unk.join('・')+'は未取得のため含まず）':'');
+  $('foottot').textContent=(tab==='sim'?'シミュ ':'出勤簿 ')+(+curMonth.slice(5))+'月 バイト人件費（予算・シフト予定。欠勤・未確定の日を含む）合計 '+(_unk.length===STORES.length?'－':yen(grand))+(_unk.length?'（'+_unk.join('・')+'は未取得のため含まず）':'');
   syncScroll();
 }
 // 全店の横スクロール軸を同期（同じ日付列が揃って見える）
