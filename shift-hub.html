@@ -163,7 +163,7 @@ body{font-family:-apple-system,BlinkMacSystemFont,"Hiragino Kaku Gothic ProN","N
   .cell.plan{background-image:repeating-linear-gradient(135deg,rgba(245,158,11,.35) 0 4px,transparent 4px 8px);outline:1px dashed #f59e0b;outline-offset:-2px}
 .glwrap{padding:4px 2px}.glbox{background:#fff;border:1px solid var(--line);border-radius:10px;padding:10px 12px;margin:8px 0;font-size:12px;line-height:1.6}
 .glt{border-collapse:collapse;margin-top:6px;font-size:12px}.glt th,.glt td{border:1px solid var(--line);padding:5px 9px;text-align:left;vertical-align:top}.glt th{background:#f8fafc}
-.glt .s,.s{font-size:10.5px;color:#64748b;font-weight:400}.s2{font-size:12px;margin:4px 0 4px 10px;padding-left:8px;border-left:3px solid #cbd5e1}
+.glt .s,.s{font-size:10.5px;color:#64748b;font-weight:400}.s2b{font-size:11px;color:#475569;margin-left:6px}.s2{font-size:12px;margin:4px 0 4px 10px;padding-left:8px;border-left:3px solid #cbd5e1}
 .glm{border-top:1px dashed var(--line);padding:6px 0}.glul{margin:6px 0 0 18px;padding:0}.glul li{margin-bottom:4px}
 .bd{font-size:10px;font-weight:700;border-radius:6px;padding:1px 6px}.bd.ok{background:#dcfce7;color:#15803d}.bd.pv{background:#fef3c7;color:#b45309}.bd.un{background:#fee2e2;color:#b91c1c}
 </style>
@@ -395,7 +395,7 @@ async function loadStore(st){
   sh=await sbGetAll(st.proj,st.shiftTbl+'?select=date,staff_name,symbol,start_time,end_time,status&date=gte.'+LO+'&date=lte.'+HI+'&order=date.asc,staff_name.asc'); // 失敗は呼び出し側でエラー扱い
   const m={};
   // status：確定＝出勤簿の確定／計画・申請・調整中＝未確定（斜線）。氏名は cn() で集約キーに統一（DBの氏名は変えない）
-  (sh||[]).forEach(r=>{const dt=String(r.date).slice(0,10);if(!dt)return;const nm=cn(r.staff_name);if(!m[nm])m[nm]={};const sym=r.symbol||((r.start_time&&r.end_time)?'●':'');m[nm][dt]={symbol:sym,start:r.start_time||'',end:r.end_time||'',status:r.status||'',plan:(r.status==='計画'||r.status==='申請'||r.status==='調整中'),raw:r.staff_name};});
+  (sh||[]).forEach(r=>{const dt=String(r.date).slice(0,10);if(!dt)return;const nm=cn(r.staff_name);if(!m[nm])m[nm]={};const sym=r.symbol||((r.start_time&&r.end_time)?'●':'');m[nm][dt]={symbol:sym,memo:r.memo||'',start:r.start_time||'',end:r.end_time||'',status:r.status||'',plan:(r.status==='計画'||r.status==='申請'||r.status==='調整中'),raw:r.staff_name};});
   loadState[st.key]=loadState[st.key]||{};loadState[st.key].rows=(sh||[]).length;
   masterByStore[st.key]=m;
   // タスク数（OPシート generateTasks 準拠・確定予約から算出）
@@ -803,106 +803,177 @@ function cyc(stKey,nameEnc,d){
 /* ===== init ===== */
 loadHidden();loadCfg();renderMonths();renderConn();
 $('loginOv').addEventListener('keydown',e=>{if(e.key==='Enter'&&_loginCb)doLogin(_loginCb);});
-/* ===== 高松GL比較（第2段階）：条件を手で変えて GL 3/2/1週・なし・カスタムを並べる。出勤簿は一切書かない ===== */
-const GL_KEY='shifthub_glcond_v1';
+/* ===== 高松GL比較（第2段階 v2）：個人の勤務可能時間・条件・予約・他店への影響まで見て、案を並べる。出勤簿は採用するまで一切書かない ===== */
+const GL_KEY='shifthub_glcond_v2';
 const GL_DEF={
   need_gl_pt:{v:2,st:'set',l:'GL日のバイト（社員1＋バイト2＝3人）',u:'人',n:'オーナー指定'},
   need_gl_rest_pt:{v:3,st:'set',l:'GL社員が休む日のバイト（3人以上）',u:'人',n:'オーナー指定'},
   gl_rest_every:{v:5,st:'prov',l:'GL社員が休む間隔（約◯日に1回）',u:'日',n:'「約5日に1回」を仮置き'},
   need_non_pt:{v:4,st:'set',l:'GLがいない日のバイト',u:'人',n:'オーナー指定'},
-  pt_hours:{v:8,st:'prov',l:'バイト1人の勤務時間',u:'時間',n:'仮置き（前後半シフトの実時間は未確認）'},
+  pt_hours:{v:8,st:'prov',l:'新しく入れるバイトの1回の勤務時間',u:'時間',n:'仮置き（入力済みの出勤は実際の時間を使います）'},
   travel_days:{v:1,st:'prov',l:'移動日（GL前後に自店を空ける日数）',u:'日',n:'仮置き'},
   trip_cost:{v:null,st:'unset',l:'GL1回あたりの出張費（交通・宿泊）',u:'円'},
   guide:{v:600000,st:'set',l:'高松の人件費の目安（上限ではない）',u:'円',n:'オーナー指定'},
-  bt_consec:{v:null,st:'unset',l:'高松バイトの連勤上限',u:'日'},
-  bt_unavail:{v:null,st:'unset',l:'高松バイトの勤務不可（曜日・時間）',u:''},
-  bt_hourcap:{v:null,st:'unset',l:'高松バイトの月の時間上限',u:'時間'},
-  bt_wagecap:{v:null,st:'unset',l:'高松バイトの月の給与上限',u:'円'},
-  van_driver:{v:null,st:'unset',l:'送迎車9席に運転手を含むか',u:''},
+  break_min:{v:null,st:'unset',l:'休憩の取り方（分）',u:'分',n:'未設定の間は各店APPと同じ「休憩を引かない時間」で計算'},
+  van_driver:{v:null,st:'unset',l:'送迎車9席に運転手を含むか（現状1台）',u:''},
+  van2:{v:null,st:'unset',l:'2台体制の導入日（比較案のみ・導入日未定）',u:''},
   home_need_nha:{v:null,st:'unset',l:'那覇の1日の必要人数',u:'人'},
   home_need_spk:{v:null,st:'unset',l:'札幌の1日の必要人数',u:'人'},
   spk_deadline:{v:null,st:'unset',l:'札幌のシフト締切',u:''}
 };
+const GL_PFIELDS=[['consec','連勤上限','日'],['maxH','月の時間上限','時間'],['maxPay','月の給与上限','円'],['minH','1回の最短勤務','時間']];
 const GL_NAMES={'齊藤竣一':'那覇','武山雄人':'札幌','大下紀孝':'流動','廣瀬公平':'未設定'};
+const GL_HOME={'齊藤竣一':'nha','武山雄人':'spk'};
 const GL_SCN=[['0','GLなし'],['1','GL 1週'],['2','GL 2週'],['3','GL 3週'],['c','カスタム']];
+const DOWN='日月火水木金土';
 let GL=(function(){let s={};try{s=JSON.parse(localStorage.getItem(GL_KEY)||'{}');}catch(e){}
-  s.vals=s.vals||{};s.pool=s.pool||{'齊藤竣一':true,'武山雄人':true,'大下紀孝':true,'廣瀬公平':false};s.weekSel=s.weekSel||{};s.view=s.view||'all';s.scn=s.scn||'3';return s;})();
+  s.vals=s.vals||{};s.pool=s.pool||{'齊藤竣一':true,'武山雄人':true,'大下紀孝':true,'廣瀬公平':false};s.weekSel=s.weekSel||{};s.mode=s.mode||{};s.person=s.person||{};s.view=s.view||'all';s.scn=s.scn||'3';return s;})();
 function glSave(){try{localStorage.setItem(GL_KEY,JSON.stringify(GL));}catch(e){}}
 function glv(k){const o=GL.vals[k];return o?o:{v:GL_DEF[k].v,st:GL_DEF[k].st};}
 function glSet(k,txt){const t=String(txt).trim();if(t===''){GL.vals[k]={v:null,st:'unset'};}else{const n=Number(t);GL.vals[k]={v:isNaN(n)?t:n,st:'set'};}glSave();render();}
-function glReset(){GL.vals={};GL.weekSel={};glSave();render();}
+function glReset(){GL.vals={};GL.weekSel={};GL.mode={};GL.person={};glSave();render();}
 function glPool(n,on){GL.pool[n]=!!on;glSave();render();}
 function glView(v){GL.view=v;glSave();render();}
 function glScn(v){GL.scn=v;glSave();render();}
-function glWeek(sc,ym,i,on){GL.weekSel[sc]=GL.weekSel[sc]||{};const cur=glWeeks(sc,ym).slice();cur[i]=on?1:0;GL.weekSel[sc][ym]=cur;glSave();render();}
-function glWeeks(sc,ym){const o=(GL.weekSel[sc]||{})[ym];if(o)return o;if(sc==='c')return[1,0,1,0];const n=+sc;return[0,1,2,3].map(i=>i<n?1:0);}
+function glMode(sc,m){GL.mode[sc]=m;glSave();render();}
+function glWeek(sc,ym,i,on){GL.mode[sc]='manual';GL.weekSel[sc]=GL.weekSel[sc]||{};const cur=glFirstN(sc).slice();const ex=(GL.weekSel[sc][ym])||glWeeks(sc,ym);const nw=ex.slice();nw[i]=on?1:0;GL.weekSel[sc][ym]=nw;glSave();render();}
+function glPerson(nm){return GL.person[nm]=GL.person[nm]||{consec:null,maxH:null,maxPay:null,minH:null,offDow:null};}
+function glPSet(nm,f,txt){const t=String(txt).trim();const p=glPerson(nm);
+  if(f==='offDow'){if(t==='')p.offDow=null;else if(t==='なし')p.offDow=[];else p.offDow=[...new Set([...t].filter(c=>DOWN.indexOf(c)>=0).map(c=>DOWN.indexOf(c)))];}
+  else p[f]=t===''?null:(isNaN(Number(t))?null:Number(t));glSave();render();}
+function glPUnset(nm){const p=glPerson(nm);const o=[];GL_PFIELDS.forEach(([f,l])=>{if(p[f]==null)o.push(l);});if(p.offDow==null)o.push('勤務不可の曜日');return o;}
+function glFirstN(sc){if(sc==='c')return[1,0,1,0];const n=+sc;return[0,1,2,3].map(i=>i<n?1:0);}
 function glBlocks(ym){const di=daysIn(ym);return[[1,7],[8,14],[15,21],[22,di]];}
 function jstToday(){return new Date(Date.now()+9*3600e3).toISOString().slice(0,10);}
 function dkey(ym,d){return ym+'-'+String(d).padStart(2,'0');}
+function addDays(dt,n){return new Date(+new Date(dt+'T00:00:00Z')+n*864e5).toISOString().slice(0,10);}
+function tnum(t){if(!t)return null;const a=String(t).split(':');return (+a[0])+(+a[1]||0)/60;}
 function glPersonRow(sk,agg){const out=[];(staffByStore[sk]||[]).forEach(s=>{if(aggKey(s.name)===agg){const r=(masterByStore[sk]||{})[s.name];if(r)out.push(r);}});return out;}
 function glCell(sk,agg,dt){for(const r of glPersonRow(sk,agg)){if(r[dt]&&r[dt].symbol)return r[dt];}return null;}
-// 1つの案を、条件と出勤簿から計算（すべて読取り）
+function glPT(){return (staffByStore.bt||[]).filter(s=>s.type==='アルバイト'&&!isStaffHidden('bt',s.name));}
+function offWin(c){const m=c&&c.memo&&/希:(\d\d:\d\d)-(\d\d:\d\d)/.exec(c.memo);return m?[tnum(m[1]),tnum(m[2])]:null;}
+// 予約の先読み（高松・本日以降・キャンセル除く）：日ごとの貸出/返却件数と時刻
+let btRes=null,btResState='none';
+async function glLoadRes(){if(btResState!=='none')return;btResState='loading';try{btRes=await sbGetAll('B','bt_reservations?select=start_date,end_date,start_time,end_time,status&end_date=gte.'+jstToday()+'&order=start_date');btResState='ok';}catch(e){btResState='error';}if(tab==='gl')render();}
+function glResBy(){const m={};if(btResState!=='ok')return m;const bad=x=>x==='キャンセル'||x==='cancelled';
+  (btRes||[]).forEach(r=>{if(bad(r.status))return;
+    if(r.start_date){const e=m[r.start_date]=m[r.start_date]||{n:0,h:{}};e.n++;const h=Math.floor(tnum(r.start_time)||-1);if(h>=0)e.h[h]=(e.h[h]||0)+1;}
+    if(r.end_date){const e=m[r.end_date]=m[r.end_date]||{n:0,h:{}};e.n++;const h=Math.floor(tnum(r.end_time)||-1);if(h>=0)e.h[h]=(e.h[h]||0)+1;}});
+  return m;}
+// 推奨する週（予約の件数＋入力済みの日の不足＋未入力の日の多さ）
+function glBlockScore(ym,bi,RES){const b=glBlocks(ym)[bi];const today=jstToday();const needNon=+glv('need_non_pt').v;const pt=glPT();let sc=0,n=0,gap=0,bk=0,unk=0;
+  for(let d=b[0];d<=b[1];d++){const dt=dkey(ym,d);if(dt<today)continue;n++;
+    let ent=false,sup=0;pt.forEach(s=>{const c=((masterByStore.bt||{})[s.name]||{})[dt];if(c&&c.symbol){ent=true;if(c.symbol==='●')sup++;}});
+    if(ent)gap+=Math.max(0,needNon-sup);else unk++;
+    bk+=(RES[dt]?RES[dt].n:0);}
+  if(!n)return {sc:-1,n:0,gap:0,bk:0,unk:0};
+  return {sc:(gap+unk*0.5)/n*10+bk/n,n,gap,bk,unk};}
+function glRecWeeks(sc,ym){const n=sc==='c'?2:+sc;const RES=glResBy();const arr=[0,1,2,3].map(i=>Object.assign({i},glBlockScore(ym,i,RES)));
+  const pick=arr.filter(x=>x.n>0).sort((a,b)=>b.sc-a.sc||a.i-b.i).slice(0,n).map(x=>x.i);return [0,1,2,3].map(i=>pick.indexOf(i)>=0?1:0);}
+function glWeeks(sc,ym){const md=GL.mode[sc]||(sc==='c'?'manual':'rec');
+  if(md==='manual'){const o=(GL.weekSel[sc]||{})[ym];return o||glFirstN(sc);}
+  if(md==='first')return glFirstN(sc);
+  return glRecWeeks(sc,ym);}
+// その人を高松へ出した場合に元の店が回るか：休みは避け、他店の出勤は「外す変更」として洗い出す
+function glHomeImpact(nm,dates){
+  const out={rest:[],changes:[],gaps:0,unk:0,confirmed:0};
+  dates.forEach(dt=>{['nha','spk'].forEach(sk=>{
+    if(storeStatus(STORES.find(x=>x.key===sk))!=='ok')return;
+    const rows=glPersonRow(sk,nm);if(!rows.length)return;
+    const c=glCell(sk,nm,dt);
+    if(!c){out.unk++;return;}
+    if(c.symbol==='公'||c.symbol==='希'||c.symbol==='有'){out.rest.push({dt,sk,sym:c.symbol});return;}
+    if(c.symbol!=='●')return;
+    // 元の店の、その日の他の出勤者数
+    let others=0;(staffByStore[sk]||[]).forEach(s=>{if(aggKey(s.name)===nm||isStaffHidden(sk,s.name))return;const x=((masterByStore[sk]||{})[s.name]||{})[dt];if(x&&x.symbol==='●')others++;});
+    const need=glv('home_need_'+sk).v;const lack=need!=null?others<need:others<1; // 必要人数が未設定の間は「無人にならないか」だけを見る
+    if(lack)out.gaps++;if(!c.plan)out.confirmed++;
+    out.changes.push({dt,sk,confirmed:!c.plan,others,lack,needSet:need!=null});});});
+  return out;}
 function glRun(sc,months){
-  const today=jstToday();
-  const g=k=>glv(k).v;
+  const today=jstToday();const g=k=>glv(k).v;const RES=glResBy();
   const needGL=+g('need_gl_pt'),needRest=+g('need_gl_rest_pt'),every=+g('gl_rest_every')||5,needNon=+g('need_non_pt'),ph=+g('pt_hours')||8,trv=+g('travel_days')||0;
-  const pt=(staffByStore.bt||[]).filter(s=>s.type==='アルバイト'&&!isStaffHidden('bt',s.name));
-  const avgW=pt.length?pt.reduce((a,s)=>a+s.wage,0)/pt.length:0,avgT=pt.length?pt.reduce((a,s)=>a+s.trans,0)/pt.length:0;
-  const pool=Object.keys(GL.pool).filter(k=>GL.pool[k]);
-  const res={};let assigned={};let prev=null;
+  const pt=glPT();const pool=Object.keys(GL.pool).filter(k=>GL.pool[k]);
+  const res={};const assigned={};let prev=null;const work={},hrs={},pay={};pt.forEach(s=>{work[s.name]={};hrs[s.name]=0;pay[s.name]=0;});
+  const usedUnset=new Set();
   months.forEach(ym=>{
-    const R={ym,days:0,glDays:0,ftDays:0,needPD:0,supPD:0,shortPD:0,unkDays:0,hardDays:0,hardPD:0,riskDays:0,cost:0,blocks:[],conf:[],home:{nha:0,spk:0,unk:0}};
-    const sel=glWeeks(sc,ym);
+    const R={ym,days:0,judged:0,prov:0,glDays:0,ftDays:0,needPD:0,fixedPD:0,propPD:0,propProvPD:0,gapBefore:0,gapAfter:0,gapHours:0,soloHours:0,cost:0,blocks:[],home:{nha:0,spk:0,unk:0},rest:0,chg:0,dayList:[]};
+    const sel=glWeeks(sc,ym);pt.forEach(s=>{hrs[s.name]=0;pay[s.name]=0;});
     glBlocks(ym).forEach((b,bi)=>{
       const dates=[];for(let d=b[0];d<=b[1];d++){const dt=dkey(ym,d);if(dt>=today)dates.push(dt);}
-      const isGL=!!sel[bi]&&dates.length>0;let who=null,why='',conf=[],homeLost=null;
+      const isGL=!!sel[bi]&&dates.length>0;let who=null,why='',imp=null,alts=[];
       if(isGL){
-        if(!pool.length){why='候補者が選ばれていません';}
+        if(!pool.length)why='候補者が選ばれていません';
         else{
-          const cands=pool.map(nm=>{
-            const cf=[];let hard=0,soft=0;
-            const win=[];dates.forEach(dt=>win.push(dt));
-            if(trv>0){const a=new Date(dates[0]+'T00:00:00Z'),z=new Date(dates[dates.length-1]+'T00:00:00Z');for(let i=1;i<=trv;i++){win.push(new Date(a-i*864e5).toISOString().slice(0,10));win.push(new Date(+z+i*864e5).toISOString().slice(0,10));}}
-            win.forEach(dt=>{['nha','spk'].forEach(sk=>{const c=glCell(sk,nm,dt);if(!c)return;
-              if(c.symbol==='公'||c.symbol==='希'||c.symbol==='有'){hard++;cf.push({dt,sk,sym:c.symbol,kind:'休み'});}
-              else if(c.symbol==='●'&&!c.plan){hard++;cf.push({dt,sk,sym:'●',kind:'確定の出勤'});}
-              else if(c.symbol==='●'){soft++;cf.push({dt,sk,sym:'●',kind:'未確定の出勤'});}});});
-            let unk=0;dates.forEach(dt=>{const rs=['nha','spk'].filter(sk=>glPersonRow(sk,nm).length);if(rs.length&&rs.every(sk=>!glCell(sk,nm,dt)))unk++;});
-            return {nm,hard,soft,cf,unk,n:assigned[nm]||0};
-          });
-          cands.sort((a,b)=>(a.hard*10+a.soft)-(b.hard*10+b.soft)||a.unk-b.unk||((b.nm===prev)-(a.nm===prev))||a.n-b.n);
-          const c=cands[0];who=c.nm;conf=c.cf;assigned[who]=(assigned[who]||0)+1;prev=who;
-          why=(c.hard+c.soft===0?'入力済みの他店の休み・出勤とは重ならない':('重なり：休み/確定出勤'+c.hard+'日・未確定出勤'+c.soft+'日'))+(c.unk?'。ただし他店の予定が未入力の日が'+c.unk+'日あり、空いているとは限りません':'')+'／ここまでの担当回数が少ない順'+(cands.length>1?'（比較：'+cands.slice(1).map(x=>x.nm+'＝重なり'+(x.hard+x.soft)).join('・')+'）':'');
-          // 自店への影響：その人が自店で●を入れている日数（未入力は不明）
-          homeLost={nha:0,spk:0,unk:0};
-          dates.forEach(dt=>{['nha','spk'].forEach(sk=>{const rows=glPersonRow(sk,who);if(!rows.length)return;const c2=glCell(sk,who,dt);if(c2&&c2.symbol==='●')homeLost[sk]++;else if(!c2)homeLost.unk++;});});
-          ['nha','spk'].forEach(k=>R.home[k]+=homeLost[k]);R.home.unk+=homeLost.unk;conf.forEach(x=>R.conf.push(Object.assign({who},x)));
+          const win=dates.slice();for(let i=1;i<=trv;i++){win.push(addDays(dates[0],-i));win.push(addDays(dates[dates.length-1],i));}
+          const cands=pool.map(nm=>{const im=glHomeImpact(nm,win);const score=im.rest.length*100+im.gaps*20+im.confirmed*2+(im.changes.length-im.confirmed)*1+im.unk*0.2+(assigned[nm]||0)*0.5-(nm===prev?1:0);return {nm,im,score};});
+          cands.sort((a,b)=>a.score-b.score);const c=cands[0];who=c.nm;imp=c.im;assigned[who]=(assigned[who]||0)+1;prev=who;alts=cands.slice(1);
+          const bits=[];
+          if(!imp.rest.length)bits.push('その人の休み・希望休と重ならない');else bits.push('休みと重なる日が'+imp.rest.length+'日あります（他に避けられる人がいない）');
+          if(imp.changes.length){bits.push('元の店で出勤予定の'+imp.changes.length+'日を外す必要あり（確定'+imp.confirmed+'日・未確定'+(imp.changes.length-imp.confirmed)+'日）');bits.push(imp.gaps?('そのうち'+imp.gaps+'日は元の店の出勤者が'+(imp.changes[0].needSet?'必要人数':'1人')+'を下回ります'):'外しても元の店の出勤者は残ります');}
+          else bits.push('元の店に出勤予定がありません');
+          if(imp.unk)bits.push('元の店が未入力の日が'+imp.unk+'日（空いているとは限りません）');
+          why=bits.join('。');
+          imp.changes.forEach(x=>{if(x.dt>=dates[0]&&x.dt<=dates[dates.length-1]){R.home[x.sk]++;R.chg++;}});R.home.unk+=imp.unk;R.rest+=imp.rest.length;
         }
       }
-      R.blocks.push({ym,bi,range:b,isGL,who,why,conf,homeLost,n:dates.length,dates});
-      // 日ごとの必要人数
+      R.blocks.push({ym,bi,range:b,isGL,who,why,imp,alts,n:dates.length,dates});
       let k=0;
       dates.forEach(dt=>{
         let need=needNon,ft=0;
-        if(isGL&&who){k++;if(k%every===0){need=needRest;}else{need=needGL;ft=1;}R.glDays++;R.ftDays+=ft;}
+        if(isGL&&who){k++;if(k%every===0)need=needRest;else{need=needGL;ft=1;}R.glDays++;R.ftDays+=ft;}
         R.days++;R.needPD+=need;
-        let sup=0,off=0,ent=false;
-        pt.forEach(s=>{const c=((masterByStore.bt||{})[s.name]||{})[dt];if(c&&c.symbol){ent=true;if(c.symbol==='●')sup++;else off++;}});
-        const potential=pt.length-off;
-        if(ent){R.supPD+=sup;const sh=Math.max(0,need-sup);R.shortPD+=sh;}else R.unkDays++;
-        if(need>potential){R.hardDays++;R.hardPD+=need-potential;}else if(need===potential)R.riskDays++;
-        R.cost+=need*(avgW*ph+avgT);
+        const dw=new Date(dt+'T00:00:00Z').getUTCDay();
+        // 1) 入力済みの出勤（人が入れたもの）
+        const cov=new Array(12).fill(0);let ent=false;const fixed=[],offs=[];let cost=0;
+        pt.forEach(s=>{const c=((masterByStore.bt||{})[s.name]||{})[dt];if(!c||!c.symbol)return;ent=true;
+          if(c.symbol==='●'){let a=tnum(c.start),e=tnum(c.end);if(a==null||e==null||e<=a){a=8;e=8+ph;}fixed.push({nm:s.name,a,e,h:Math.round((e-a)*10)/10,s});for(let h=Math.max(8,Math.floor(a));h<Math.min(20,Math.ceil(e));h++)cov[h-8]++;work[s.name][dt]=1;hrs[s.name]+=(e-a);pay[s.name]+=(e-a)*s.wage+s.trans;cost+=(e-a)*s.wage+s.trans;}
+          else offs.push(s.name);});
+        if(ent)R.judged++;else R.prov++;
+        R.fixedPD+=Math.min(fixed.length,need);
+        const gap0=Math.max(0,need-fixed.length);if(ent)R.gapBefore+=gap0;
+        // 2) 足りない分だけ暫定の提案（条件を満たす人から。条件が未設定の人は「未判定」として記録）
+        const props=[];
+        if(gap0>0){
+          const cs=pt.filter(s=>!fixed.some(f=>f.nm===s.name)&&offs.indexOf(s.name)<0).filter(s=>{
+            const p=glPerson(s.name);
+            if(p.offDow&&p.offDow.indexOf(dw)>=0)return false;
+            if(p.consec!=null){let n=0,x=addDays(dt,-1);while(work[s.name][x]&&n<=p.consec){n++;x=addDays(x,-1);}if(n>=p.consec)return false;}
+            if(p.maxH!=null&&hrs[s.name]+ph>p.maxH)return false;
+            if(p.maxPay!=null&&pay[s.name]+ph*s.wage+s.trans>p.maxPay)return false;
+            return true;}).sort((a,b)=>hrs[a.name]-hrs[b.name]);
+          for(let i=0;i<gap0&&i<cs.length;i++){const s=cs[i];
+            let A=[8,8+ph],B=[20-ph,20];const lateNeed=cov[10]===0||cov[11]===0||cov[10]<1; // 最終送迎18:50までは誰かが残る
+            let w=lateNeed?B:A;const ow=offWin(((masterByStore.bt||{})[s.name]||{})[dt]);
+            const ov=x=>ow&&x[0]<ow[1]&&x[1]>ow[0];if(ov(w)){const o=(w===A?B:A);if(!ov(o))w=o;else if(ow[0]<=w[0])w=[ow[1],w[1]];else w=[w[0],ow[0]];}
+            if(w[1]<=w[0])continue;
+            const h=w[1]-w[0];props.push({nm:s.name,a:w[0],e:w[1],h,s,raw:s.raw});for(let x=Math.floor(w[0]);x<Math.ceil(w[1]);x++)cov[x-8]++;
+            work[s.name][dt]=1;hrs[s.name]+=h;pay[s.name]+=h*s.wage+s.trans;cost+=h*s.wage+s.trans;
+            if(glPUnset(s.name).length)usedUnset.add(s.name);}
+        }
+        if(ent)R.propPD+=props.length;else R.propProvPD+=props.length;
+        const left=Math.max(0,need-fixed.length-props.length);R.gapAfter+=left;
+        cov.forEach(c=>{if(c===0)R.gapHours++;else if(c===1)R.soloHours++;});
+        R.cost+=cost;
+        R.dayList.push({dt,dw,need,ft,ent,fixed,props,left,gl:isGL&&who?who:null});
       });
     });
     res[ym]=R;
   });
   const tc=glv('trip_cost');const nGL=Object.values(res).reduce((a,r)=>a+r.blocks.filter(b=>b.isGL&&b.who).length,0);
-  return {res,nGL,trip:tc.v==null?null:tc.v*nGL,ph,avgW,avgT,pt:pt.length};
+  return {res,nGL,trip:tc.v==null?null:tc.v*nGL,ph,pt:pt.length,usedUnset:[...usedUnset]};
 }
-function glSum(run,ym){const rs=ym==='all'?Object.values(run.res):[run.res[ym]];const s={days:0,glDays:0,ftDays:0,needPD:0,supPD:0,shortPD:0,unkDays:0,hardDays:0,hardPD:0,riskDays:0,cost:0,nha:0,spk:0,unk:0,conf:0};
-  rs.forEach(r=>{if(!r)return;['days','glDays','ftDays','needPD','supPD','shortPD','unkDays','hardDays','hardPD','riskDays','cost'].forEach(k=>s[k]+=r[k]);s.nha+=r.home.nha;s.spk+=r.home.spk;s.unk+=r.home.unk;s.conf+=r.conf.length;});
+function glSum(run,ym){const rs=ym==='all'?Object.values(run.res):[run.res[ym]];const s={days:0,judged:0,prov:0,glDays:0,ftDays:0,needPD:0,fixedPD:0,propPD:0,propProvPD:0,gapBefore:0,gapAfter:0,gapHours:0,soloHours:0,cost:0,nha:0,spk:0,unk:0,chg:0,rest:0};
+  rs.forEach(r=>{if(!r)return;['days','judged','prov','glDays','ftDays','needPD','fixedPD','propPD','propProvPD','gapBefore','gapAfter','gapHours','soloHours','cost','chg','rest'].forEach(k=>s[k]+=r[k]);s.nha+=r.home.nha;s.spk+=r.home.spk;s.unk+=r.home.unk;});
   s.nGL=ym==='all'?run.nGL:rs[0]?rs[0].blocks.filter(b=>b.isGL&&b.who).length:0;return s;}
 function glMonths(){const i=MONTHS.indexOf(curMonth);return MONTHS.slice(Math.max(0,i),Math.max(0,i)+6);}
+// 判定：勤務条件が未設定なら「実行可能」「最適」とは言わない
+function glVerdict(run,s){
+  if(run.usedUnset.length)return {t:'判定できません',c:'#b45309',d:'提案に使った人の勤務条件が未設定（'+run.usedUnset.map(n=>n.replace(/\s/g,'')).join('・')+'）。実行可能かは未判定です。'};
+  if(s.gapAfter>0)return {t:'不足あり',c:'#b91c1c',d:'条件を満たす人を入れても'+s.gapAfter+'人日足りません。'};
+  return {t:'条件上は成立（試算）',c:'#15803d',d:'登録した条件の範囲では成立。最適とは判断していません。'};
+}
+
 // 3区分の費用（当初予算／最新見込み／承認済み勤怠の実績）
 let btAtt=null,btAttState='none';
 async function glLoadAtt(){if(btAttState!=='none')return;btAttState='loading';try{btAtt=await sbGetAll('B','bt_attendance?select=date,staff_name,start_time,end_time,approved,absent&order=date');btAttState='ok';}catch(e){btAttState='error';}if(tab==='gl')render();}
@@ -944,64 +1015,87 @@ function storeCostCalc(stKey,data,ym,until){
     if(isM&&md>0)total+=s.monthly;});
   return {total:Math.round(total),absDays,planDays};
 }
+
 function glUnsetList(){
   const items=[];
-  Object.keys(GL_DEF).forEach(k=>{const o=glv(k);if(o.st==='unset')items.push({k,l:GL_DEF[k].l,eff:glEffect(k)});else if(o.st==='prov')items.push({k,l:GL_DEF[k].l+'（仮値 '+o.v+GL_DEF[k].u+'）',eff:'仮値で計算しています。確定値を入れると置き換わります。'});});
-  items.push({k:'_hiro',l:'廣瀬さんを応援に出せるか',eff:'候補からは外しています。出せる場合は下の候補で選んでください。'});
-  items.push({k:'_mikuni',l:'ミクニ＝三國 玲音さんか',eff:'名簿に載っていないため候補に入れていません。'});
-  items.push({k:'_slot',l:'時間帯ごとの必要人数（9〜10時のピーク等）',eff:'1日あたりの人数だけで比べています。時間帯の不足は判定していません。'});
+  Object.keys(GL_DEF).forEach(k=>{const o=glv(k);if(o.st==='unset')items.push({l:GL_DEF[k].l,eff:glEffect(k)});else if(o.st==='prov')items.push({l:GL_DEF[k].l+'（仮値 '+o.v+GL_DEF[k].u+'）',eff:'仮値で計算しています。確定値を入れると置き換わります。'});});
+  glPT().forEach(s=>{const u=glPUnset(s.name);if(u.length)items.push({l:s.name.replace(/\s/g,'')+'さんの勤務条件：'+u.join('・'),eff:'未設定のため制限なしとは扱わず、この人を使った案は「判定できません」にしています。'});});
+  items.push({l:'廣瀬さんを応援に出せるか',eff:'候補からは外しています。出せる場合は候補で選んでください。'});
+  items.push({l:'ミクニ＝三國 玲音さんか',eff:'名簿に載っていないため候補に入れていません。'});
+  items.push({l:'時間帯ごとの必要人数（9〜10時のピーク等）',eff:'1日の人数と「誰もいない時間・1人だけの時間」で見ています。時間帯別の不足は判定していません。'});
+  items.push({l:'未予約分の先読み（予約の積み上がり予測）',eff:'予約は入っている分だけ使っています。これから入る予約は含めていません。'});
   return items;
 }
-function glEffect(k){return {trip_cost:'出張費は費用に含めていません（合計は「出張費を除く」と表示）。',bt_consec:'連勤の上限をかけていません（制限なしではなく、未判定です）。',bt_unavail:'勤務不可の曜日・時間を考慮していません（未判定です）。',bt_hourcap:'月の時間上限を考慮していません（未判定です）。',bt_wagecap:'給与上限を考慮していません（未判定です）。',van_driver:'送迎の人数計算に使っていません。',home_need_nha:'GLが抜けた那覇の不足は判定せず、抜ける人日だけ表示します。',home_need_spk:'GLが抜けた札幌の不足は判定せず、抜ける人日だけ表示します。',spk_deadline:'札幌の締切は表示していません。'}[k]||'未判定です。';}
+function glEffect(k){return {trip_cost:'出張費は費用に含めていません（合計は「出張費を除く」）。',break_min:'休憩を引かない時間で計算しています（各店APPと同じ）。',van_driver:'送迎の人数計算に使っていません。現状は1台で計算しています。',van2:'2台体制は比較案としても計算していません。',home_need_nha:'GLが抜けた那覇は「出勤者が1人以上残るか」だけで見ています。',home_need_spk:'GLが抜けた札幌は「出勤者が1人以上残るか」だけで見ています。',spk_deadline:'札幌の締切は表示していません。'}[k]||'未判定です。';}
 function glHtml(){
   const months=glMonths();const scns=GL_SCN;
   if(storeStatus(STORES[2])!=='ok')return '<div class="glbox" style="color:#b91c1c;font-weight:700">高松の出勤簿が取得できていないため、比較できません（上部で高松にログインしてください）。</div>';
+  glLoadRes();
   const runs={};scns.forEach(([k])=>runs[k]=glRun(k,months));
   const V=GL.view;
   const vsel=`<select onchange="glView(this.value)"><option value="all"${V==='all'?' selected':''}>6か月まとめて</option>${months.map(m=>`<option value="${m}"${V===m?' selected':''}>${m.replace('-','年')}月</option>`).join('')}</select>`;
   const sums={};scns.forEach(([k])=>sums[k]=glSum(runs[k],V));
-  const hasData=Object.values(sums).some(s=>s.days>0);
+  const base=sums['0'];
   const row=(l,f,note)=>`<tr><th>${l}${note?`<div class="s">${note}</div>`:''}</th>${scns.map(([k])=>`<td>${f(sums[k],runs[k],k)}</td>`).join('')}</tr>`;
   const guide=+glv('guide').v;
   const tripTxt=(s,r)=>r.trip==null?'<span style="color:#b45309">未設定</span>':yen(V==='all'?r.trip:(s.nGL*glv('trip_cost').v));
+  const pct=base.days?Math.round(base.judged/base.days*100):0;
+  const ban=`<div class="glbox" style="border-color:#2563eb;background:#eff6ff"><b>この比較で判定できた範囲</b>（${V==='all'?'今月〜6か月':V.replace('-','年')+'月'}・本日以降 ${base.days}日）<br>
+  <span style="font-size:15px"><b style="color:#15803d">判定できた日 ${base.judged}日</b>（高松のバイトの予定が入力済み）　<b style="color:#b45309">未入力で暫定の日 ${base.prov}日</b>（予約・仮条件から作った暫定案）</span>
+  <div style="height:8px;background:#fde68a;border-radius:4px;margin:6px 0;overflow:hidden"><div style="height:8px;width:${pct}%;background:#16a34a"></div></div>
+  <span class="s">未入力の日は比較から除いていません。暫定案として数え、実際の希望・出勤が入ると自動で置き換わります。暫定の日が多い間は、数字は予測に近い目安です。</span></div>`;
   const tbl=`<table class="glt"><tr><th>${vsel}</th>${scns.map(([k,l])=>`<th>${l}</th>`).join('')}</tr>
-  ${row('GLが高松にいる日数',s=>s.glDays+'日','応援1回＝1週（1日〜7日…の区切り）')}
-  ${row('応援の回数',s=>s.nGL+'回')}
-  ${row('高松に必要なバイト（延べ人日）',s=>s.needPD,'社員がいる日は2人、休む日は3人、いない日は4人')}
-  ${row('いま入っているバイト（入力済みの日）',s=>s.supPD+'人日','未入力の日は含めない')}
-  ${row('<b>不足（延べ人日）</b>',s=>s.shortPD>0?`<b style="color:#b91c1c">${s.shortPD}</b>`:'0','入力済みの日だけ。未入力日は下に別掲')}
-  ${row('不足の時間（目安）',(s,r)=>s.shortPD>0?`<b style="color:#b91c1c">${Math.round(s.shortPD*r.ph)}時間</b>`:'0時間','不足人日×勤務時間'+glv('pt_hours').v+'h')}
-  ${row('未入力で判定できない日',s=>s.unkDays>0?`<span style="color:#b45309">${s.unkDays}日 ＊</span>`:'0日','不足なしではありません')}
-  ${row('名簿のバイト全員が出ても足りない日',(s,r)=>s.hardDays>0?`<b style="color:#b91c1c">${s.hardDays}日（${s.hardPD}人不足）</b>`:'0日','名簿'+runs['0'].pt+'人から休み・希望休を引いた人数')}
-  ${row('余裕のない日（全員出勤が必要）',s=>s.riskDays+'日','1人休むと不足')}
-  ${row('高松のバイト人件費（目安）',s=>yen(s.cost)+(V!=='all'&&guide?`<div class="s">目安${yen(guide)}に対し${Math.round(s.cost/guide*100)}%</div>`:''),'必要人日×時給平均×勤務時間')}
+  ${row('<b>判定</b>',(s,r)=>{const v=glVerdict(r,s);return `<b style="color:${v.c}">${v.t}</b><div class="s">${v.d}</div>`;},'「実行可能」「最適」とは言いません')}
+  ${row('GLが高松にいる日数',s=>s.glDays+'日（'+s.nGL+'回）')}
+  ${row('高松に必要なバイト（延べ人日）',s=>s.needPD,'社員がいる日2人・休む日3人・いない日4人')}
+  ${row('<b>入力済みの日の不足</b>（延べ人日）',s=>s.gapBefore>0?`<b style="color:#b91c1c">${s.gapBefore}</b>`:'0','いまの出勤簿のままの不足。判定できた'+base.judged+'日分だけ')}
+  ${row('暫定案で補った人数（延べ人日）',s=>`入力済みの日 ${s.propPD}／未入力の日 ${s.propProvPD}`,'休み・不可曜日・連勤・上限を守れる人から。未設定の条件は未判定')}
+  ${row('<b>補っても残る不足</b>（延べ人日）',s=>s.gapAfter>0?`<b style="color:#b91c1c">${s.gapAfter}</b>`:'0','入力済み＋暫定の日の合計')}
+  ${row('誰もいない時間（人時）',s=>s.gapHours>0?`<b style="color:#b91c1c">${s.gapHours}</b>`:'0','営業8〜20時のうち0人の時間')}
+  ${row('1人だけの時間（人時）',s=>s.soloHours,'休憩・交代で無人になる恐れ')}
+  ${row('高松のバイト人件費（概算）',s=>yen(s.cost)+(V!=='all'&&guide?`<div class="s">目安${yen(guide)}に対し${Math.round(s.cost/guide*100)}%</div>`:''),'個人の時給×実際または仮の勤務時間。概算')}
   ${row('出張費',tripTxt,'未設定のときは合計に含めません')}
-  ${row('GLの自店で抜ける日（出勤簿で●の日）',s=>`那覇${s.nha}・札幌${s.spk}日`+(s.unk?`<div class="s">未入力${s.unk}日分は不明</div>`:''),'抜けた店の不足は、必要人数が未設定のため判定していません')}
-  ${row('出勤簿との重なり',s=>s.conf>0?`<b style="color:#b45309">${s.conf}件</b>`:'0件','休み・他店の出勤と重なる日')}
+  ${row('元の店で外す出勤予定（日）',s=>`那覇${s.nha}・札幌${s.spk}`+(s.unk?`<div class="s">未入力${s.unk}日分は不明</div>`:''),'他店に予定があっても外せる前提で、外した後の店の状況を確認')}
+  ${row('GLの休みと重なる日',s=>s.rest>0?`<b style="color:#b45309">${s.rest}</b>`:'0')}
   </table>`;
   const sc=GL.scn;const run=runs[sc];
   const scSel=`<select onchange="glScn(this.value)">${scns.map(([k,l])=>`<option value="${k}"${sc===k?' selected':''}>${l}</option>`).join('')}</select>`;
+  const md=GL.mode[sc]||(sc==='c'?'manual':'rec');
+  const mdSel=`<select onchange="glMode('${sc}',this.value)"><option value="rec"${md==='rec'?' selected':''}>推奨（予約・現地シフトから）</option><option value="first"${md==='first'?' selected':''}>先頭の週から（仮置き）</option><option value="manual"${md==='manual'?' selected':''}>手動で指定</option></select>`;
+  const RES=glResBy();
   let det='';
   months.forEach(ym=>{
     const r=run.res[ym];const sel=glWeeks(sc,ym);
-    const wk=[0,1,2,3].map(i=>`<label style="margin-right:8px"><input type="checkbox" ${sel[i]?'checked':''} onchange="glWeek('${sc}','${ym}',${i},this.checked)">第${i+1}週</label>`).join('');
-    const bl=r.blocks.filter(b=>b.isGL).map(b=>`<div class="s2">${ym.slice(5)}/${b.range[0]}〜${b.range[1]}：<b>${b.who?esc(b.who):'担当未定'}</b>${b.who?'（所属：'+GL_NAMES[b.who]+'）':''}<br>理由：${esc(b.why)}${b.homeLost?`<br>自店で抜ける：那覇${b.homeLost.nha}・札幌${b.homeLost.spk}日${b.homeLost.unk?'（未入力'+b.homeLost.unk+'日は不明）':''}`:''}${b.conf.length?'<br><span style="color:#b45309">重なり：'+b.conf.slice(0,6).map(x=>x.dt.slice(5)+' '+(x.sk==='nha'?'那覇':'札幌')+x.kind).join('、')+(b.conf.length>6?' ほか':'')+'</span>':''}</div>`).join('');
+    const wk=[0,1,2,3].map(i=>{const b=glBlocks(ym)[i];const s=glBlockScore(ym,i,RES);return `<label style="margin-right:10px"><input type="checkbox" ${sel[i]?'checked':''} onchange="glWeek('${sc}','${ym}',${i},this.checked)">第${i+1}週<span class="s">（${s.n?('予約'+s.bk+'件'+(s.gap?'・不足'+s.gap:'')+(s.unk?'・未入力'+s.unk+'日':'')):'過去'}）</span></label>`;}).join('');
+    const bl=r.blocks.filter(b=>b.isGL).map(b=>{const ch=b.imp&&b.imp.changes.length?'<div class="s2b">元の店で必要な変更：'+b.imp.changes.slice(0,8).map(x=>x.dt.slice(5)+' '+(x.sk==='nha'?'那覇':'札幌')+'の'+esc(b.who)+'の出勤を外す'+(x.confirmed?'（確定）':'（未確定）')+'・残り'+x.others+'人'+(x.lack?'<b style="color:#b91c1c">＝不足</b>':'')).join('、')+(b.imp.changes.length>8?' ほか':'')+'</div>':'';
+      const al=b.alts.length?'<div class="s2b">他の候補：'+b.alts.map(a=>esc(a.nm)+'（休み'+a.im.rest.length+'日・外す'+a.im.changes.length+'日・不足'+a.im.gaps+'日）').join('／')+'</div>':'';
+      return `<div class="s2">${ym.slice(5)}/${b.range[0]}〜${b.range[1]}：<b>${b.who?esc(b.who):'担当未定'}</b>${b.who?'（所属：'+GL_NAMES[b.who]+'）':''}<br>理由：${esc(b.why)}${ch}${al}</div>`;}).join('');
     det+=`<div class="glm"><b>${ym.replace('-','年')}月</b>　${wk}${bl||'<div class="s2" style="color:#64748b">この月は応援なし（高松はバイト'+glv('need_non_pt').v+'人体制）</div>'}</div>`;
   });
-  const cond=Object.keys(GL_DEF).filter(k=>glv(k).st!=='unset'||true).map(k=>{const o=glv(k),d=GL_DEF[k];const badge=o.st==='set'?'<span class="bd ok">設定済</span>':o.st==='prov'?'<span class="bd pv">仮値</span>':'<span class="bd un">未設定</span>';
+  const dm=V==='all'?months[0]:V;const dr=run.res[dm];
+  const days=dr?dr.dayList.map(d=>{const f=d.fixed.map(x=>esc(x.nm.replace(/\s/g,''))+' '+x.a+'-'+x.e).join('、'),p=d.props.map(x=>esc(x.nm.replace(/\s/g,''))+' '+x.a+'-'+x.e).join('、');
+    return `<tr><td>${d.dt.slice(5)}（${DOWN[d.dw]}）</td><td>${d.gl?'<b>GL</b> '+esc(d.gl):'－'}</td><td>${d.need}</td><td>${f||'－'}</td><td>${p?'<span style="color:#b45309">'+p+'</span>':'－'}</td><td>${d.left>0?'<b style="color:#b91c1c">'+d.left+'</b>':'0'}</td><td class="s">${d.ent?'入力済み':'未入力（暫定）'}</td></tr>`;}).join(''):'';
+  const cond=Object.keys(GL_DEF).map(k=>{const o=glv(k),d=GL_DEF[k];const badge=o.st==='set'?'<span class="bd ok">設定済</span>':o.st==='prov'?'<span class="bd pv">仮値</span>':'<span class="bd un">未設定</span>';
     return `<tr><td>${d.l}</td><td><input type="text" size="8" value="${o.v==null?'':esc(o.v)}" placeholder="未設定" onchange="glSet('${k}',this.value)"> ${d.u||''}</td><td>${badge}</td><td class="s">${d.n||''}</td></tr>`;}).join('');
+  const pc=glPT().map(s=>{const p=glPerson(s.name);const f=(k)=>`<td><input type="text" size="5" value="${p[k]==null?'':p[k]}" placeholder="未設定" onchange="glPSet('${esc(s.name)}','${k}',this.value)"></td>`;
+    return `<tr><td>${esc(s.name)}<div class="s">時給${yen(s.wage)}${s.trans?'・交通'+yen(s.trans):''}</div></td>${f('consec')}${f('maxH')}${f('maxPay')}${f('minH')}<td><input type="text" size="6" value="${p.offDow==null?'':(p.offDow.length?p.offDow.map(i=>DOWN[i]).join(''):'なし')}" placeholder="未設定" onchange="glPSet('${esc(s.name)}','offDow',this.value)"></td><td>${glPUnset(s.name).length?'<span class="bd un">未設定'+glPUnset(s.name).length+'</span>':'<span class="bd ok">設定済</span>'}</td></tr>`;}).join('');
   const poolHtml=Object.keys(GL_NAMES).map(n=>`<label style="margin-right:12px"><input type="checkbox" ${GL.pool[n]?'checked':''} onchange="glPool('${n}',this.checked)">${n}<span class="s">（所属：${GL_NAMES[n]}${n==='廣瀬公平'?'・応援可否は未確認':''}）</span></label>`).join('');
   const un=glUnsetList();
+  const resTxt=btResState==='ok'?('予約の先読み：高松の予約'+(btRes||[]).filter(r=>r.status!=='キャンセル'&&r.status!=='cancelled').length+'件を使用（これから入る分は含まず）'):btResState==='error'?'<span style="color:#b91c1c">予約の先読み：取得エラー（推奨は予約を使わず判定）</span>':'予約の先読み：読み込み中…';
   return `<div class="glwrap">
-  <div class="glbox" style="background:#fff7ed;border-color:#fdba74"><b>これは比較用の試算です。</b>出勤簿は書き換えません。値を変えるとこの画面だけで再計算します（入力はこのブラウザに下書きとして残ります）。<br><b>未設定の条件は「制限なし」ではなく「未判定」</b>として扱い、下の一覧に出しています。<span class="s">応援の1週＝月を1〜7日・8〜14日・15〜21日・22日〜末日に区切った1区間です。どの週を減らすかは人が決めます（初期は先頭の週から入れた仮置き）。</span></div>
-  ${hasData?'':'<div class="glbox" style="color:#b91c1c">この期間に計算できる日がありません。</div>'}
-  <div class="glbox"><b>比較（高松・${V==='all'?'今月〜6か月':V.replace('-','年')+'月'}・本日以降の日）</b>${tbl}
-  <div class="s">${runs['0'].trip==null?'出張費が未設定のため、人件費の比較は「バイト人件費のみ」です。':''}社員の給与・GL社員の他店での人件費は含みません。バイト人件費は勤務時間（'+glv('pt_hours').v+'時間・'+(glv('pt_hours').st==='prov'?'仮値':'設定値')+'）に比例して変わります。</div></div>
-  <div class="glbox"><b>配置の案と理由</b>　案：${scSel}　<span class="s">候補（外すと選ばれません）</span><div style="margin:6px 0">${poolHtml}</div>${det}</div>
+  <div class="glbox" style="background:#fff7ed;border-color:#fdba74"><b>これは概算の比較です。</b>採用するまで出勤簿は書き換えません。入力はこのブラウザに下書きとして残ります。<b>未設定の条件は「制限なし」ではなく「未判定」</b>で、その人を使った案は「判定できません」と表示します。現状は送迎車1台で計算しています（2台体制は導入日が未定のため別の比較案としても未計算）。<span class="s">応援の1週＝月を1〜7日・8〜14日・15〜21日・22日〜末日に区切った1区間です。</span></div>
+  ${ban}
+  <div class="glbox"><b>比較（高松）</b>${tbl}<div class="s">${runs['0'].trip==null?'出張費が未設定のため、人件費は「バイト人件費のみ」です。':''}社員の給与・GL社員の他店での人件費は含みません。時間は、入力済みの出勤は実際の時間、暫定は'+glv('pt_hours').v+'時間（'+(glv('pt_hours').st==='prov'?'仮値':'設定値')+'）です。　${resTxt}</div></div>
+  <div class="glbox"><b>GLを置く週と担当者の案</b>　案：${scSel}　週の決め方：${mdSel}<div class="s" style="margin-top:4px">「推奨」は予約の件数・入力済みの日の不足・未入力の多さから選んだ週です。「先頭の週から」は推奨ではない仮置きです。週は手で変えられます（変えると「手動」になります）。担当者は、休みを避け、他店の出勤予定は外した場合の影響を見て選びます。</div>
+  <div style="margin:6px 0"><span class="s">候補（外すと選ばれません）</span><br>${poolHtml}</div>${det}</div>
+  <div class="glbox"><b>${dm.replace('-','年')}月の日別の案</b>（${scns.find(x=>x[0]===sc)[1]}）<div style="overflow-x:auto"><table class="glt"><tr><th>日</th><th>GL</th><th>必要</th><th>入力済みの出勤</th><th>暫定の提案</th><th>残る不足</th><th>状態</th></tr>${days}</table></div></div>
   ${glCostBlock()}
-  <div class="glbox"><b>条件の登録（全体の基本条件）</b>　<button class="btn btn-ghost" onclick="glReset()">既定に戻す</button>
-  <table class="glt gl2"><tr><th>条件（高松）</th><th>値</th><th>状態</th><th>出所・備考</th></tr>${cond}</table>
-  <div class="s">営業 8:00〜20:00・ピーク9〜10時・最終送迎18:50・9席ハイエース1台（2台目は別案）は固定の前提として扱っています。</div></div>
+  <div class="glbox"><b>高松バイト個人の勤務条件</b><span class="s">（別チャットで整理した内容をここへ。空欄は未設定＝未判定）</span>
+  <table class="glt"><tr><th>名前</th><th>連勤上限（日）</th><th>月の時間上限</th><th>月の給与上限（円）</th><th>1回の最短（時間）</th><th>勤務不可の曜日（例 月木／なし）</th><th>状態</th></tr>${pc}</table>
+  <div class="s">個人の休み（公・希・有・欠）と「希:◯◯-◯◯」のメモ（その時間は入れない）は出勤簿から自動で読んでいます。</div></div>
+  <div class="glbox"><b>全体の基本条件</b>　<button class="btn btn-ghost" onclick="glReset()">既定に戻す</button>
+  <table class="glt gl2"><tr><th>条件</th><th>値</th><th>状態</th><th>出所・備考</th></tr>${cond}</table>
+  <div class="s">営業 8:00〜20:00・ピーク9〜10時・最終送迎18:50・9席ハイエース1台は固定の前提です（2台目は導入日未定のため別案）。</div></div>
   <div class="glbox"><b>未確認・未設定の一覧</b>（この間は「制限なし」とは扱いません）<ul class="glul">${un.map(i=>`<li><b>${esc(i.l)}</b><br><span class="s">${esc(i.eff)}</span></li>`).join('')}</ul></div>
   </div>`;
 }
