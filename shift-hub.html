@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta http-equiv="Cache-Control" content="no-cache,no-store,must-revalidate">
-<title>シフト一元管理ハブ（3店舗）</title>
+<title>シフト・リソース最適化ハブ（3拠点）</title>
 <style>
 :root{--navy:#0e2a47;--ink:#1a2733;--gray:#5d6b7a;--line:#e3e9ef;--bg:#f3f6f9;--nha:#e8505b;--spk:#2c82c9;--bt:#1ec8b0;--accent:#5b6cf0}
 *{margin:0;padding:0;box-sizing:border-box;-webkit-tap-highlight-color:transparent}
@@ -157,14 +157,18 @@ body{font-family:-apple-system,BlinkMacSystemFont,"Hiragino Kaku Gothic ProN","N
   /* フッター */
   .foot{font-size:11px;gap:8px;padding:7px 9px}.foot .tot{font-size:13px;width:100%;margin-left:0;text-align:right}.foot input{width:46px}
 }
+  .cell.unk{color:#9aa6b2;background:#f1f5f9!important}
+  .cell.conf{background:#fee2e2!important;color:#b91c1c!important;outline:2px solid #e8505b;outline-offset:-2px}
+  .grid.xc td.cell{cursor:pointer}
   .cell.plan{background-image:repeating-linear-gradient(135deg,rgba(245,158,11,.35) 0 4px,transparent 4px 8px);outline:1px dashed #f59e0b;outline-offset:-2px}
 </style>
 </head>
 <body>
 <div class="bar"><div class="wrap">
   <a href="company3d.html" style="display:inline-block;font-size:12px;font-weight:800;color:#fff;text-decoration:none;background:rgba(255,255,255,.18);padding:5px 11px;border-radius:14px;margin-bottom:8px">← 本社TOP</a>
-  <h1>🗓 シフト一元管理ハブ<span style="font-size:11px;font-weight:700;background:rgba(255,255,255,.16);padding:3px 9px;border-radius:14px">那覇 / 札幌 / 高松 ・ 4か月前〜2か月先</span></h1>
-  <div class="sub">各店の出勤簿（実態＝マスター）を1画面で確認。編集タブはシミュレーション専用で、各店マスターには一切書き戻しません。</div>
+  <h1>🗓 シフト・リソース最適化ハブ<span style="font-size:11px;font-weight:700;background:rgba(255,255,255,.16);padding:3px 9px;border-radius:14px">那覇 / 札幌 / 高松 ・ 4か月前〜6か月先</span></h1>
+  <div class="sub">各店の出勤簿を横断して確認します。「人別（3拠点）」は同じ人の予定を店をまたいでまとめた表です。現段階では出勤簿への書き戻しはしません（編集タブは手元の試算のみ）。</div>
+  <div class="conn" id="loadst" style="margin-top:6px"></div>
   <div class="conn" id="conn"></div>
 </div></div>
 
@@ -180,7 +184,8 @@ body{font-family:-apple-system,BlinkMacSystemFont,"Hiragino Kaku Gothic ProN","N
     <select id="patSel" class="btn btn-ghost" style="padding:6px 8px;cursor:pointer;" onchange="applyPattern(this.value)"><option value="">📌 保存パターン…</option></select>
     <button class="btn btn-ghost" onclick="exitPattern()">↩ ライブに戻る</button>
     <div class="tabs">
-      <button class="tab on" id="tab-master" onclick="setTab('master')">📋 マスター（実態）</button>
+      <button class="tab on" id="tab-cross" onclick="setTab('cross')">🌐 人別（3拠点）</button>
+      <button class="tab" id="tab-master" onclick="setTab('master')">📋 店別（出勤簿）</button>
       <button class="tab" id="tab-sim" onclick="setTab('sim')">✏️ 編集（シミュレーション）</button>
     </div>
   </div>
@@ -204,6 +209,7 @@ body{font-family:-apple-system,BlinkMacSystemFont,"Hiragino Kaku Gothic ProN","N
   <button id="ovBtn">ログイン</button>
 </div></div>
 <div class="toast" id="toast"></div>
+<div id="cellInfo" style="display:none;position:fixed;right:12px;bottom:60px;max-width:340px;background:#fff;border:1px solid #cbd5e1;border-radius:12px;box-shadow:0 10px 30px rgba(0,0,0,.25);padding:12px 14px;font-size:12.5px;line-height:1.7;z-index:60"></div>
 
 <script>
 /* ===== config ===== */
@@ -217,16 +223,22 @@ const STORES=[
   {key:'bt', label:'高松',color:'var(--bt)', proj:'B',staffTbl:'bt_staff',shiftTbl:'bt_shifts',resTbl:'bt_reservations',sdCol:'start_date',edCol:'end_date'}
 ];
 // 2026-10-21 オーナー「シフトが反映されてない」＝6〜10月固定で11月以降が出なかった→当月の4か月前〜2か月先を毎回作る
-const MONTHS=(function(){const n=new Date(Date.now()+9*3600e3);const out=[];for(let i=-4;i<=2;i++){const d=new Date(Date.UTC(n.getUTCFullYear(),n.getUTCMonth()+i,1));out.push(d.getUTCFullYear()+'-'+String(d.getUTCMonth()+1).padStart(2,'0'));}return out;})();
-const SYM={'●':{l:'出勤',c:'#2563eb',bg:'#D4EBFA'},'公':{l:'公休',c:'#64748b',bg:'#E8E8E8'},'希':{l:'希望休',c:'#b45309',bg:'#FFF3CD'},'有':{l:'有休',c:'#15803d',bg:'#dcfce7'},'出':{l:'出張',c:'#6d28d9',bg:'#ede9fe'}};
+const MONTHS=(function(){const n=new Date(Date.now()+9*3600e3);const out=[];for(let i=-4;i<=6;i++){const d=new Date(Date.UTC(n.getUTCFullYear(),n.getUTCMonth()+i,1));out.push(d.getUTCFullYear()+'-'+String(d.getUTCMonth()+1).padStart(2,'0'));}return out;})();
+const SYM={'●':{l:'出勤',c:'#2563eb',bg:'#D4EBFA'},'公':{l:'公休',c:'#64748b',bg:'#E8E8E8'},'希':{l:'希望休',c:'#b45309',bg:'#FFF3CD'},'有':{l:'有休',c:'#15803d',bg:'#dcfce7'},'出':{l:'出張',c:'#6d28d9',bg:'#ede9fe'},'欠':{l:'欠勤',c:'#b91c1c',bg:'#fee2e2'}};
 const CYCLE=['','●','公','希','有','出'];
 const WK=['日','月','火','水','木','金','土'];
+// 氏名の統一は「齊藤竣一」だけ（オーナー確定 2026-12-16）。他の表記揺れ（大下／大下紀孝・武山 雄人／武山雄人・廣瀬／廣瀬公平 等）は現状のまま別行。
+// 表示・集約用のキーだけ統一し、DB の氏名は書き換えない（出勤簿へ書き戻す時は raw を使う）。
+const NAME_CANON={'齋藤':'齊藤竣一','斉藤竣一':'齊藤竣一','斉藤':'齊藤竣一','齊藤':'齊藤竣一'};
+function cn(n){return NAME_CANON[n]||n;}
+function canonKeys(o){const out={};Object.keys(o||{}).forEach(k=>{const c=cn(k);out[c]=Object.assign(out[c]||{},o[k]);});return out;}
 
-let curMonth=MONTHS[0];
-let tab='master';
+let curMonth=MONTHS[4]; // 当月（MONTHS は4か月前〜6か月先）
+let tab='cross';
+let loadState={}; // 店ごとの取得状態 {ok,msg,tcOk,rows}。未取得・エラーを「0人」にしないための正本
 let staffByStore={}, masterByStore={}, simByStore={}, taskCountByStore={}, wageHistByStore={}, laborBudgetByStore={};
 let hidden={stores:[],staff:{}}; // 各店/各人の非表示（localStorage保持・表示と人件費から除外）
-function loadHidden(){try{const h=JSON.parse(localStorage.getItem('shifthub_hidden'));if(h)hidden={stores:h.stores||[],staff:h.staff||{}};}catch(e){}}
+function loadHidden(){try{const h=JSON.parse(localStorage.getItem('shifthub_hidden'));if(h){hidden={stores:h.stores||[],staff:h.staff||{}};Object.keys(hidden.staff).forEach(k=>{hidden.staff[k]=(hidden.staff[k]||[]).map(cn);});}}catch(e){}}
 function saveHidden(){try{localStorage.setItem('shifthub_hidden',JSON.stringify(hidden));}catch(e){}}
 function isStoreHidden(k){return hidden.stores.indexOf(k)>=0;}
 function isStaffHidden(k,name){return (hidden.staff[k]||[]).indexOf(name)>=0;}
@@ -236,7 +248,7 @@ function hideStaff(k,enc){const n=decodeURIComponent(enc);hidden.staff[k]=hidden
 function showStaff(k,enc){const n=decodeURIComponent(enc);hidden.staff[k]=(hidden.staff[k]||[]).filter(x=>x!==n);saveHidden();render();}
 // 人ごとの試算用 時給×勤務時間（シミュ専用・localStorage保持。初期＝実シフトから推定/master時給）
 let simCfg={};
-function loadCfg(){try{const c=JSON.parse(localStorage.getItem('shifthub_cfg'));if(c)simCfg=c;}catch(e){}}
+function loadCfg(){try{const c=JSON.parse(localStorage.getItem('shifthub_cfg'));if(c){simCfg=c;Object.keys(simCfg).forEach(k=>{simCfg[k]=canonKeys(simCfg[k]);});}}catch(e){}}
 function saveCfg(){try{localStorage.setItem('shifthub_cfg',JSON.stringify(simCfg));}catch(e){}}
 function staffWage(k,name){const s=(staffByStore[k]||[]).find(x=>x.name===name);return s?s.wage:0;}
 function estHours(k,name){const row=(masterByStore[k]||{})[name];if(!row)return 0;let sum=0,n=0;Object.keys(row).forEach(d=>{const c=row[d];if(c&&c.symbol==='●'&&c.start&&c.end){const a=c.start.split(':').map(Number),b=c.end.split(':').map(Number);let h=(b[0]*60+b[1]-(a[0]*60+a[1]))/60;if(h<0)h+=24;if(h>0){sum+=h;n++;}}});return n?Math.round(sum/n*10)/10:0;}
@@ -298,7 +310,8 @@ async function applyPattern(id){
   try{
     const rows=await sbGet('A','shifthub_patterns?id=eq.'+encodeURIComponent(id)+'&select=*'); const p=rows&&rows[0]; if(!p){alert('パターンが見つかりません');return;}
     const d=p.data||{};
-    masterByStore=d.master||{}; staffByStore=d.staff||{}; wageHistByStore=d.wage||{}; laborBudgetByStore=d.budget||{}; taskCountByStore=d.taskc||{};
+    masterByStore=d.master||{}; staffByStore=d.staff||{};
+    Object.keys(masterByStore).forEach(k=>{if(masterByStore[k])masterByStore[k]=canonKeys(masterByStore[k]);}); Object.keys(staffByStore).forEach(k=>{(staffByStore[k]||[]).forEach(x=>{x.name=cn(x.name);});}); wageHistByStore=d.wage||{}; laborBudgetByStore=d.budget||{}; taskCountByStore=d.taskc||{};
     simByStore=JSON.parse(JSON.stringify(d.master||{})); if(d.cfg)simCfg=d.cfg;
     _patternMode=true; _patternName=p.name; tab='master'; var _ps=document.getElementById('patSel'); if(_ps)_ps.value=id;
     render(); toast('📌 '+p.name+' を表示中（固定・実シフトとは連動しません）');
@@ -346,14 +359,16 @@ function dow(ym,d){const[y,m]=ym.split('-').map(Number);return new Date(y,m-1,d)
 async function loadStore(st){
   // staff
   let staff=[];
-  try{staff=await sbGet(st.proj,st.staffTbl+'?select=*&order=sort_order');}catch(e){staff=[];}
+  staff=await sbGet(st.proj,st.staffTbl+'?select=*&order=sort_order'); // 失敗は呼び出し側で「取得エラー」にする（空＝0人にしない）
   staff=(staff||[]).filter(s=>s&&s.name&&(s.active===undefined||s.active!==false));
+  if(!staff.length)throw new Error('名簿が0件（権限または未取得の可能性）');
   // 各店APPの出勤簿と同じ並び：NHA/SPKは正社員→アルバイト、高松(BT)はアプリが登録順(sort_order)のまま表示するので並べ替えない
   if(st.key!=='bt'){
     const _rank=t=>t==='正社員'?0:(t==='アルバイト'?1:2);
     staff.sort((a,b)=>{const r=_rank(a.type)-_rank(b.type);return r!==0?r:((+a.sort_order||0)-(+b.sort_order||0));});
   }
-  staffByStore[st.key]=staff.map(s=>({name:s.name,type:s.type||'',wage:+(s.hourly_wage||0),trans:+(s.transport_cost||0),monthly:+(s.monthly_salary||0),color:s.color||'#94a3b8'}));
+  {const seen=new Set();staff=staff.filter(s=>{const c=cn(s.name);if(seen.has(c))return false;seen.add(c);return true;});}
+  staffByStore[st.key]=staff.map(s=>({name:cn(s.name),raw:s.name,type:s.type||'',wage:+(s.hourly_wage||0),trans:+(s.transport_cost||0),monthly:+(s.monthly_salary||0),color:s.color||'#94a3b8'}));
   // 日別時給（fallback計算用。nhaのみ wage_history テーブルあり）
   wageHistByStore[st.key]=[];
   if(st.wageTbl){try{wageHistByStore[st.key]=await sbGet(st.proj,st.wageTbl+'?select=staff_name,effective_date,hourly_wage')||[];}catch(e){wageHistByStore[st.key]=[];}}
@@ -363,23 +378,25 @@ async function loadStore(st){
     try{
       const rows=await sbGet(st.proj,st.settingsTbl+'?select=key,value&key=like.'+encodeURIComponent(st.bpfx+'%'));
       (rows||[]).forEach(r=>{const ym=String(r.key).replace(st.bpfx,'');const v=parseInt(String(r.value).replace(/[^\d-]/g,''),10);if(ym&&!isNaN(v))laborBudgetByStore[st.key][ym]=v;});
-    }catch(e){laborBudgetByStore[st.key]={};}
+    }catch(e){laborBudgetByStore[st.key]={};loadState[st.key].budgetErr=true;} // 失敗を握りつぶすと別の数字（試算値）に差し替わるため印を残す
   }
   // shifts（表示する全月をフル日付キーで一括読み込み）
   const LO=MONTHS[0]+'-01', HI=MONTHS[MONTHS.length-1]+'-'+String(daysIn(MONTHS[MONTHS.length-1])).padStart(2,'0');
   let sh=[];
-  try{sh=await sbGetAll(st.proj,st.shiftTbl+'?select=date,staff_name,symbol,start_time,end_time,status&date=gte.'+LO+'&date=lte.'+HI+'&order=date.asc,staff_name.asc');}catch(e){sh=[];}
+  sh=await sbGetAll(st.proj,st.shiftTbl+'?select=date,staff_name,symbol,start_time,end_time,status&date=gte.'+LO+'&date=lte.'+HI+'&order=date.asc,staff_name.asc'); // 失敗は呼び出し側でエラー扱い
   const m={};
-  (sh||[]).forEach(r=>{const dt=String(r.date).slice(0,10);if(!dt)return;if(!m[r.staff_name])m[r.staff_name]={};const sym=r.symbol||((r.start_time&&r.end_time)?'●':'');m[r.staff_name][dt]={symbol:sym,start:r.start_time||'',end:r.end_time||'',plan:r.status==='計画'};});
+  // status：確定＝出勤簿の確定／計画・申請・調整中＝未確定（斜線）。氏名は cn() で集約キーに統一（DBの氏名は変えない）
+  (sh||[]).forEach(r=>{const dt=String(r.date).slice(0,10);if(!dt)return;const nm=cn(r.staff_name);if(!m[nm])m[nm]={};const sym=r.symbol||((r.start_time&&r.end_time)?'●':'');m[nm][dt]={symbol:sym,start:r.start_time||'',end:r.end_time||'',status:r.status||'',plan:(r.status==='計画'||r.status==='申請'||r.status==='調整中'),raw:r.staff_name};});
+  loadState[st.key]=loadState[st.key]||{};loadState[st.key].rows=(sh||[]).length;
   masterByStore[st.key]=m;
   // タスク数（OPシート generateTasks 準拠・確定予約から算出）
   //  📋OPタスク = 配達(貸出日=DEL/PU) + 回収(返却日=COL/BD)
   //  🧽洗車    = 翌日出発分を当日カウント（OPシートは出発の前日に洗車する＝返却日ではない）
   const monthSet=new Set(MONTHS);
   const _prevDay=(s)=>{const a=s.split('-').map(Number);return new Date(Date.UTC(a[0],a[1]-1,a[2]-1)).toISOString().slice(0,10);};
-  let rs=[];
+  let rs=[];let tcOk=true;
   try{rs=await sbGetAll(st.proj,st.resTbl+'?select=id,'+st.sdCol+','+st.edCol+',status&or=('+st.sdCol+'.gte.'+LO+','+st.edCol+'.gte.'+LO+')&'+st.sdCol+'=lte.'+HI+'&order=id.asc');}catch(e){
-    try{rs=await sbGetAll(st.proj,st.resTbl+'?select=id,'+st.sdCol+','+st.edCol+',status&'+st.edCol+'=gte.'+LO+'&'+st.sdCol+'=lte.'+HI+'&order=id.asc');}catch(e2){rs=[];}
+    try{rs=await sbGetAll(st.proj,st.resTbl+'?select=id,'+st.sdCol+','+st.edCol+',status&'+st.edCol+'=gte.'+LO+'&'+st.sdCol+'=lte.'+HI+'&order=id.asc');}catch(e2){rs=[];tcOk=false;}
   }
   const tc={};
   (rs||[]).forEach(r=>{
@@ -390,23 +407,40 @@ async function loadStore(st){
     if(sd){const pw=_prevDay(sd);if(monthSet.has(pw.slice(0,7))){tc[pw]=tc[pw]||{w:0,o:0};tc[pw].w++;}} // 洗車=出発の前日
   });
   taskCountByStore[st.key]=tc;
+  loadState[st.key].tcOk=tcOk; // 予約が読めなかった時はタスク数を0でなく「－」と表示
   // 名簿に無いがシフトに居る人を補完
   const have=new Set(staffByStore[st.key].map(s=>s.name));
   Object.keys(m).forEach(nm=>{if(!have.has(nm)){staffByStore[st.key].push({name:nm,type:'',wage:0,trans:0,monthly:0,color:'#cbd5e1'});have.add(nm);}});
 }
+// 取得に失敗した店は「エラー」として持つ（master=null・人数0にしない）。成功した店だけ ok。
+async function loadStoreSafe(st){
+  loadState[st.key]={ok:false,msg:'取得中'};
+  if(!projConnected(st.proj)){loadState[st.key]={ok:false,msg:'未ログイン',unconn:true};masterByStore[st.key]=null;staffByStore[st.key]=[];return;}
+  try{await loadStore(st);loadState[st.key].ok=true;loadState[st.key].msg='';loadState[st.key].at=new Date();}
+  catch(e){loadState[st.key]={ok:false,msg:String(e&&e.message||e).slice(0,80)};masterByStore[st.key]=null;staffByStore[st.key]=[];}
+}
+// 店の表示状態：ok／unconn（未ログイン）／error（取得エラー）／loading
+function storeStatus(st){
+  if(_patternMode)return masterByStore[st.key]?'ok':'error';
+  if(!projConnected(st.proj))return 'unconn';
+  const ls=loadState[st.key];
+  if(!ls||ls.msg==='取得中')return 'loading';
+  return ls.ok?'ok':'error';
+}
 async function loadAll(){
   $('stores').innerHTML='<div style="text-align:center;color:#9aa6b2;padding:40px">読み込み中…</div>';
   await ensureFreshB();
-  for(const st of STORES){ if(projConnected(st.proj)){ try{await loadStore(st);}catch(e){masterByStore[st.key]={};staffByStore[st.key]=[];} } else { masterByStore[st.key]=null;staffByStore[st.key]=[]; } }
+  for(const st of STORES){ await loadStoreSafe(st); }
   loadSim();
   render();
+  setMonth(curMonth); // 開いた時は当月の位置から見せる
 }
 /* ===== sim persistence (localStorage + project A app_settings) ===== */
 function simKey(){return 'shifthub_sim_all';}
 function loadSim(){
   let s=null;
   try{s=JSON.parse(localStorage.getItem(simKey()));}catch(e){}
-  if(s&&s.byStore){simByStore=s.byStore;}
+  if(s&&s.byStore){simByStore=s.byStore;Object.keys(simByStore).forEach(k=>{simByStore[k]=canonKeys(simByStore[k]);});}
   else{ // 初期＝マスターのコピー
     simByStore={};STORES.forEach(st=>{simByStore[st.key]=deepCopy(masterByStore[st.key]||{});});
   }
@@ -423,7 +457,7 @@ function syncFromMasters(){
   loadStore;  // noop guard
   (async()=>{
     await ensureFreshB();
-    for(const st of STORES){if(projConnected(st.proj)){try{await loadStore(st);}catch(e){}}}
+    for(const st of STORES){if(projConnected(st.proj)){await loadStoreSafe(st);}}
     simByStore={};STORES.forEach(st=>{simByStore[st.key]=deepCopy(masterByStore[st.key]||{});});
     saveSim();render();toast('実シフトを取り込みました');
   })();
@@ -432,7 +466,7 @@ function syncFromMasters(){
 function syncSeishainOnly(){
   (async()=>{
     await ensureFreshB();
-    for(const st of STORES){if(projConnected(st.proj)){try{await loadStore(st);}catch(e){}}}
+    for(const st of STORES){if(projConnected(st.proj)){await loadStoreSafe(st);}}
     let cnt=0;
     STORES.forEach(st=>{
       const m=masterByStore[st.key]||{};
@@ -449,14 +483,14 @@ function resetToMaster(){
   if(!confirm(curMonth+' の編集（シミュレーション）を破棄して、マスター（実態）に戻します。\n手元のシフト編集・時給/時間の変更はすべて消えます。'))return;
   (async()=>{
     await ensureFreshB();
-    for(const st of STORES){if(projConnected(st.proj)){try{await loadStore(st);}catch(e){}}}
+    for(const st of STORES){if(projConnected(st.proj)){await loadStoreSafe(st);}}
     simByStore={};STORES.forEach(st=>{simByStore[st.key]=deepCopy(masterByStore[st.key]||{});});
     simCfg={};saveCfg();saveSim();render();toast('マスターの状態に戻しました');
   })();
 }
 
 /* ===== render ===== */
-function setTab(t){if(_patternMode){_patternMode=false;_patternName='';var s=document.getElementById('patSel');if(s)s.value='';loadAll();}tab=t;$('tab-master').classList.toggle('on',t==='master');$('tab-sim').classList.toggle('on',t==='sim');render();}
+function setTab(t){if(_patternMode){_patternMode=false;_patternName='';var s=document.getElementById('patSel');if(s)s.value='';loadAll();}tab=t;['cross','master','sim'].forEach(x=>{const e=$('tab-'+x);if(e)e.classList.toggle('on',t===x);});render();}
 function renderMonths(){$('months').innerHTML=MONTHS.map(m=>`<button class="mbtn ${m===curMonth?'on':''}" onclick="setMonth('${m}')">${+m.slice(5)}月</button>`).join('');}
 function setMonth(m){curMonth=m;renderMonths();render();const ws=[...document.querySelectorAll('.gwrap')];const ref=ws.find(w=>w.querySelector('[id$="-'+m+'-01"]'));if(!ref)return;const el=ref.querySelector('[id$="-'+m+'-01"]');const target=ref.scrollLeft+el.getBoundingClientRect().left-ref.getBoundingClientRect().left-156;ws.forEach(w=>{w.scrollLeft=target;});}
 function cellHours(c,defH){if(c&&c.start&&c.end){const a=c.start.split(':').map(Number),b=c.end.split(':').map(Number);let h=(b[0]*60+b[1]-(a[0]*60+a[1]))/60;if(h<0)h+=24;if(h>0)return h;}return defH;}
@@ -513,15 +547,21 @@ function gridHtml(stKey,editable){
   const COLS=[];MONTHS.forEach(ym=>{const di=daysIn(ym);for(let d=1;d<=di;d++)COLS.push({ym,d,key:ym+'-'+String(d).padStart(2,'0'),w:dow(ym,d)});});
   // 出勤者数を日ごとに集計（非表示は除外・編集タブの増減に都度追従）
   const dayCnt={};COLS.forEach(co=>dayCnt[co.key]=0);
-  staff.forEach(s=>{ if(isStaffHidden(stKey,s.name))return; const r=data[s.name]||{}; COLS.forEach(co=>{ if((r[co.key]&&r[co.key].symbol)==='●')dayCnt[co.key]++; }); });
-  const noneDays=COLS.filter(co=>dayCnt[co.key]===0);
+  const ptEntered={}; // アルバイトの予定（●公希…）が1人でも入っている日。無い日は「社員だけの暫定入力」で、人数は確定ではない
+  const hasPT=staff.some(s=>s.type==='アルバイト');
+  const entered={}; // その日に誰か1人でも何か入力（●公希…）があるか。無い日は「未入力」であり「出勤者0人」ではない
+  const tcOk=!(loadState[stKey]&&loadState[stKey].tcOk===false)||_patternMode;
+  staff.forEach(s=>{ const r=data[s.name]||{}; COLS.forEach(co=>{ const c=r[co.key]; if(c&&c.symbol){entered[co.key]=1;if(s.type==='アルバイト')ptEntered[co.key]=1;} if(isStaffHidden(stKey,s.name))return; if(c&&c.symbol==='●')dayCnt[co.key]++; }); });
+  const noneDays=COLS.filter(co=>entered[co.key]&&dayCnt[co.key]===0);   // 入力済みで出勤0＝調整対象
+  const unentDays=COLS.filter(co=>!entered[co.key]);                      // 未入力
+  const ptUnDays=hasPT?COLS.filter(co=>entered[co.key]&&!ptEntered[co.key]):[]; // 社員のみ入力・バイト未入力
   let head='<th class="nm"><div class="nmw">スタッフ<br><span class="tkh">🧽洗車 / 📋OPタスク</span></div></th>';
-  COLS.forEach(co=>{const w=co.w;const c=tc[co.key]||{w:0,o:0};const none=dayCnt[co.key]===0;const ms=co.d===1;head+=`<th id="thd-${stKey}-${co.key}" class="dcol ${w===0?'sun':w===6?'sat':''}${none?' noone':''}${ms?' mstart':''}" title="${none?'⚠️ 出勤者0人（調整対象）':''}">${ms?`<span class="mlabel">${+co.ym.slice(5)}月</span>`:''}${none?'<span class="noneflag">⚠️</span>':''}${co.d}<br><span style="font-size:8px">${WK[w]}</span><br><span class="tkc cw" title="洗車">🧽${c.w||0}</span><br><span class="tkc co" title="OPタスク">📋${c.o||0}</span></th>`;});
+  COLS.forEach(co=>{const w=co.w;const c=tc[co.key]||{w:0,o:0};const none=!!entered[co.key]&&dayCnt[co.key]===0;const ms=co.d===1;head+=`<th id="thd-${stKey}-${co.key}" class="dcol ${w===0?'sun':w===6?'sat':''}${none?' noone':''}${ms?' mstart':''}" title="${none?'⚠️ 出勤者0人（調整対象）':(!entered[co.key]?'未入力（まだ誰の予定も入っていません）':'')}">${ms?`<span class="mlabel">${+co.ym.slice(5)}月</span>`:''}${none?'<span class="noneflag">⚠️</span>':''}${co.d}<br><span style="font-size:8px">${WK[w]}</span><br><span class="tkc cw" title="洗車">🧽${tcOk?(c.w||0):'－'}</span><br><span class="tkc co" title="OPタスク">📋${tcOk?(c.o||0):'－'}</span></th>`;});
   head+='<th class="sumh">出勤</th>';
   // 👥出勤者数の集計行（0人＝赤・調整対象）
   let cntRow='<tr class="cntrow"><td class="nm"><div class="nmw">👥 出勤者数</div></td>';
-  COLS.forEach(co=>{const n=dayCnt[co.key];cntRow+=`<td class="${n===0?'cell noone0':'cell'}${co.d===1?' mstart':''}">${n===0?'0':n}</td>`;});
-  cntRow+=`<td class="sum">${noneDays.length?'⚠️'+noneDays.length+'日':'OK'}</td></tr>`;
+  COLS.forEach(co=>{const n=dayCnt[co.key];const en=!!entered[co.key];cntRow+=`<td class="${en&&n===0?'cell noone0':'cell'}${co.d===1?' mstart':''}" ${en?(hasPT&&!ptEntered[co.key]?'title="バイトの予定が未入力です（社員のみの暫定人数・不足なしではありません）" style="color:#9aa6b2"':''):'title="未入力（0人ではありません）" style="color:#9aa6b2;background:#f8fafc"'}>${en?(hasPT&&!ptEntered[co.key]?n+'＊':n):'－'}</td>`;});
+  cntRow+=`<td class="sum">${noneDays.length?'⚠️'+noneDays.length+'日':'OK'}${unentDays.length?'<br><span style="color:#9aa6b2;font-weight:600">未入力'+unentDays.length+'</span>':''}</td></tr>`;
   let body=cntRow;
   staff.forEach(s=>{
     if(isStaffHidden(stKey,s.name))return;
@@ -550,28 +590,124 @@ function gridHtml(stKey,editable){
   // 月ごとのタスク合計（🧽洗車・📋OP）
   const moTask={};MONTHS.forEach(ym=>moTask[ym]={w:0,o:0});
   COLS.forEach(co=>{const c=tc[co.key]||{w:0,o:0};moTask[co.ym].w+=(c.w||0);moTask[co.ym].o+=(c.o||0);});
-  const holes=MONTHS.map(ym=>{const mn=noneDays.filter(co=>co.ym===ym);const mt=moTask[ym];return `<div class="holemo"><div class="holemohd">${+ym.slice(5)}月 <span class="holemoc ${mn.length?'bad':'ok'}">あな${mn.length}日</span><span class="holemot" title="タスク合計（洗車+OP）">📋${mt.w+mt.o}</span></div>${mn.length?`<div class="holelist">${mn.map(co=>`<button class="holeitem ${co.w===0?'sun':co.w===6?'sat':''}" onclick="(document.getElementById('thd-${stKey}-${co.key}')||{}).scrollIntoView&&document.getElementById('thd-${stKey}-${co.key}').scrollIntoView({inline:'center',block:'nearest'})"><b>${co.d}</b><span class="hw">(${WK[co.w]})</span></button>`).join('')}</div>`:`<div class="holeokmo">✅ 穴なし</div>`}</div>`;}).join('');
-  const holepane=`<div class="holepane"><div class="holehd">🕳 あな（出勤者0）<span class="holecnt ${noneDays.length?'bad':'ok'}">${noneDays.length}日</span></div><div class="holewrap">${holes}</div></div>`;
+  const holes=MONTHS.map(ym=>{const mn=noneDays.filter(co=>co.ym===ym);const un=unentDays.filter(co=>co.ym===ym);const pu=ptUnDays.filter(co=>co.ym===ym);const mt=moTask[ym];return `<div class="holemo"><div class="holemohd">${+ym.slice(5)}月 <span class="holemoc ${mn.length?'bad':((un.length||pu.length)?'':'ok')}" ${(!mn.length&&(un.length||pu.length))?'style="background:#e2e8f0;color:#64748b"':''}>${(!mn.length&&(un.length||pu.length))?'未入力'+(un.length+pu.length)+'日':'あな'+mn.length+'日'}</span><span class="holemot" title="タスク合計（洗車+OP）">📋${tcOk?(mt.w+mt.o):'－'}</span></div>${mn.length?`<div class="holelist">${mn.map(co=>`<button class="holeitem ${co.w===0?'sun':co.w===6?'sat':''}" onclick="(document.getElementById('thd-${stKey}-${co.key}')||{}).scrollIntoView&&document.getElementById('thd-${stKey}-${co.key}').scrollIntoView({inline:'center',block:'nearest'})"><b>${co.d}</b><span class="hw">(${WK[co.w]})</span></button>`).join('')}</div>`:`<div class="holeokmo" ${(un.length||pu.length)?'style="color:#64748b"':''}>${(un.length||pu.length)?(un.length?'全員未入力'+un.length+'日':'')+(un.length&&pu.length?'／':'')+(pu.length?'バイト未入力'+pu.length+'日':'')+'（人数は未確定）':'✅ 穴なし'}</div>`}</div>`;}).join('');
+  const holepane=`<div class="holepane"><div class="holehd">🕳 あな（入力済みで出勤者0）<span class="holecnt ${noneDays.length?'bad':'ok'}">${noneDays.length}日</span></div><div class="holewrap">${holes}</div></div>`;
   return `<div class="storerow">${holepane}<div class="gwrap"><table class="grid ${editable?'edit':''}"><thead><tr>${head}</tr></thead><tbody>${body}</tbody></table></div></div>`;
 }
 function esc(s){return String(s==null?'':s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');}
+/* ===== 人別（3拠点横断）：各店の出勤簿を人ごとにまとめる（閲覧のみ・書込なし） ===== */
+let crossAll=false;
+function toggleCrossAll(v){crossAll=!!v;render();}
+function renderLoadState(){
+  const el=$('loadst');if(!el)return;
+  el.innerHTML=STORES.map(st=>{
+    const stt=storeStatus(st);const ls=loadState[st.key]||{};
+    const txt=stt==='ok'?('取得済'+(ls.rows!=null&&!_patternMode?'（出勤簿'+ls.rows+'件）':_patternMode?'（保存パターン）':'')):stt==='unconn'?'未取得（未ログイン）':stt==='loading'?'読み込み中…':'⚠️取得エラー：'+esc(ls.msg||'');
+    return `<span class="pill ${stt==='ok'?'ok':'ng'}"><span class="d"></span>${st.label} ${txt}</span>`;
+  }).join('');
+}
+function crossPeople(){
+  const mp=new Map();
+  STORES.forEach(st=>{
+    if(storeStatus(st)!=='ok')return;
+    (staffByStore[st.key]||[]).forEach(s=>{
+      const e=mp.get(s.name)||{name:s.name,types:new Set(),stores:[]};
+      if(s.type)e.types.add(s.type);
+      if(e.stores.indexOf(st.key)<0)e.stores.push(st.key);
+      mp.set(s.name,e);
+    });
+  });
+  let arr=[...mp.values()];
+  if(!crossAll)arr=arr.filter(e=>e.types.has('正社員')||e.stores.length>=2);
+  arr.sort((a,b)=>{const ra=a.types.has('正社員')?0:1,rb=b.types.has('正社員')?0:1;return ra-rb||a.name.localeCompare(b.name,'ja');});
+  return arr;
+}
+// 1人・1日分：どの店で何が入っているか（未取得の店は「未取得」）
+function crossCell(name,dt){
+  const ent=[];let unknown=false;
+  STORES.forEach(st=>{
+    if(storeStatus(st)!=='ok'){unknown=true;return;}
+    const row=(masterByStore[st.key]||{})[name];const c=row&&row[dt];
+    if(c&&c.symbol)ent.push({st,c});
+  });
+  return {ent,unknown};
+}
+function crossHtml(){
+  const bad=STORES.filter(st=>storeStatus(st)!=='ok');
+  let warn='';
+  if(bad.length)warn=`<div class="note" style="background:#fff1f1;border-color:#f3c0c0;color:#b91c1c;font-weight:700">⚠️ ${bad.map(st=>st.label).join('・')}は出勤簿を取得できていません。その店の予定は空白ではなく「？（未取得）」で表示します。人数・不足の判定には使えません。</div>`;
+  if(bad.length===STORES.length)return warn+'<div style="text-align:center;color:#9aa6b2;padding:40px">どの店も未取得です。上部でログインしてください。</div>';
+  const people=crossPeople();
+  const COLS=[];MONTHS.forEach(ym=>{const di=daysIn(ym);for(let d=1;d<=di;d++)COLS.push({ym,d,key:ym+'-'+String(d).padStart(2,'0'),w:dow(ym,d)});});
+  let head='<th class="nm"><div class="nmw">スタッフ（店をまたいで集約）</div></th>';
+  COLS.forEach(co=>{head+=`<th id="xhd-${co.key}" class="dcol ${co.w===0?'sun':co.w===6?'sat':''}${co.d===1?' mstart':''}">${co.d===1?`<span class="mlabel">${+co.ym.slice(5)}月</span>`:''}${co.d}<br><span style="font-size:8px">${WK[co.w]}</span></th>`;});
+  let body='';
+  people.forEach(p=>{
+    const enc=encodeURIComponent(p.name);
+    let tds='';
+    COLS.forEach(co=>{
+      const {ent,unknown}=crossCell(p.name,co.key);
+      const work=ent.filter(e=>e.c.symbol==='●');
+      const other=ent.filter(e=>e.c.symbol!=='●');
+      let cls='cell'+(co.w===0?' sun':co.w===6?' sat':'')+(co.d===1?' mstart':'');
+      let style='',txt='',tip='';
+      if(work.length>=2||(work.length===1&&other.some(e=>e.c.symbol==='公'||e.c.symbol==='希'||e.c.symbol==='有'))){
+        cls+=' conf';txt='⚠';tip='同じ日に複数の店で矛盾する予定が入っています';
+      }else if(work.length===1){
+        const w=work[0];txt=w.st.label[0];style=`background:${w.st.color};color:#fff`;if(w.c.plan)cls+=' plan';tip=w.st.label+'で出勤'+(w.c.plan?'（未確定）':'');
+      }else if(other.length){
+        const o=other[0];const m=SYM[o.c.symbol];if(m){txt=o.c.symbol;style=`background:${m.bg};color:${m.c}`;}else{txt=o.c.symbol;}
+        if(o.c.plan)cls+=' plan';tip=o.st.label+'：'+(m?m.l:o.c.symbol)+(o.c.plan?'（未確定）':'');
+      }else if(unknown){cls+=' unk';txt='？';tip='未取得の店があります（空白ではありません）';}
+      tds+=`<td class="${cls}" style="${style}" title="${tip}" onclick="crossInfo('${enc}','${co.key}')">${txt}</td>`;
+    });
+    const dots=p.stores.map(k=>{const st=STORES.find(x=>x.key===k);return `<span style="display:inline-block;width:8px;height:8px;border-radius:50%;background:${st.color};margin-right:2px" title="${st.label}の名簿"></span>`;}).join('');
+    body+=`<tr><td class="nm"><div class="nmw">${esc(p.name)} ${dots}<br><span class="wg">${[...p.types].join('/')||'-'}・名簿：${p.stores.map(k=>STORES.find(x=>x.key===k).label).join('・')}</span></div></td>${tds}</tr>`;
+  });
+  if(!people.length)body=`<tr><td class="nm"><div class="nmw">該当者なし</div></td></tr>`;
+  const tog=`<label style="font-size:12px;font-weight:700;color:#475569;display:inline-flex;gap:5px;align-items:center;margin-bottom:8px"><input type="checkbox" ${crossAll?'checked':''} onchange="toggleCrossAll(this.checked)">アルバイトも表示（初期は正社員と、複数の店の名簿にいる人のみ）</label>`;
+  const nt=`<div style="font-size:11px;color:#64748b;margin-bottom:8px">氏名の統一は「齊藤竣一」のみです。それ以外の表記違い（例：大下／大下紀孝、武山 雄人／武山雄人、廣瀬／廣瀬公平）は別の行になります。</div>`;
+  return warn+tog+nt+`<div class="store"><div class="gwrap"><table class="grid xc"><thead><tr>${head}</tr></thead><tbody>${body}</tbody></table></div></div>`;
+}
+function crossLegend(){
+  const dots=STORES.map(st=>`<span><i style="background:${st.color};color:#fff">${st.label[0]}</i>${st.label}で出勤</span>`).join('');
+  return `<div class="gbar"><div class="legend">${dots}<span><i style="background:#ede9fe;color:#6d28d9">出</i>出張（行き先は出勤簿の記号だけでは不明）</span><span><i style="background:#E8E8E8;color:#64748b">公</i>公休</span><span><i style="background:#FFF3CD;color:#b45309">希</i>希望休</span><span><i style="background:#fee2e2;color:#b91c1c">欠</i>欠勤</span><span><i class="cell plan" style="background:#fff">斜</i>未確定（計画・申請・調整中）</span><span><i style="background:#fff;border:1px solid #cbd5e1"> </i>空白＝未入力</span><span><i style="background:#f1f5f9;color:#9aa6b2">？</i>未取得</span><span><i style="background:#fee2e2;color:#b91c1c">⚠</i>同日に店をまたいだ矛盾</span><span style="color:#9aa6b2">配置提案：未実装（次の段階）</span></div></div>`;
+}
+function crossInfo(enc,dt){
+  const name=decodeURIComponent(enc);
+  const lines=STORES.map(st=>{
+    if(storeStatus(st)!=='ok')return `<div><b style="color:${st.color}">${st.label}</b>：未取得</div>`;
+    const row=(masterByStore[st.key]||{})[name];const c=row&&row[dt];
+    if(!c||!c.symbol)return `<div><b style="color:${st.color}">${st.label}</b>：未入力${(staffByStore[st.key]||[]).some(s=>s.name===name)?'':'（この店の名簿にいません）'}</div>`;
+    const m=SYM[c.symbol];
+    return `<div><b style="color:${st.color}">${st.label}</b>：${m?m.l:esc(c.symbol)}${c.start&&c.end?'　'+esc(String(c.start).slice(0,5))+'〜'+esc(String(c.end).slice(0,5)):''}　<span style="color:#64748b">${c.plan?'未確定（'+esc(c.status||'計画')+'）':'確定'}</span></div>`;
+  }).join('');
+  const box=$('cellInfo');
+  box.innerHTML=`<button onclick="document.getElementById('cellInfo').style.display='none'" style="float:right;border:none;background:#f1f5f9;border-radius:6px;padding:2px 8px;cursor:pointer">✕</button><b>${esc(name)}　${esc(dt)}</b>${lines}<div style="margin-top:6px;color:#64748b;font-size:11px">移動・配置の理由：配置提案の機能（次の段階）で表示します。空白は「未入力」で、出勤・移動が可能という意味ではありません。</div>`;
+  box.style.display='block';
+}
+
 function render(){
   renderConn();
-  $('topnote').innerHTML=_patternMode
+  $('topnote').innerHTML=tab==='cross'&&!_patternMode
+    ? '🌐 <b>人別（3拠点）</b>：各店の出勤簿を人ごとにまとめて表示します（見るだけ・出勤簿は変更しません）。<b>空白＝未入力</b>であり、出勤可能・移動可能の意味ではありません。丸は出勤した店、斜線は未確定（計画・申請・調整中）。「配置提案」はまだありません（次の段階で追加）。'
+    : _patternMode
     ? '📌 <b>'+esc(_patternName)+' を表示中</b>（保存時点の<b>固定スナップショット</b>・実シフトとは連動しません）。「↩ ライブに戻る」または上のタブで実シフトに戻ります。'
     : tab==='master'
-    ? '📋 <b>マスター（実態）</b>：各店の出勤簿の現在の状態をそのまま表示（編集不可）。これが正本です。'
+    ? '📋 <b>店別（出勤簿）</b>：各店の出勤簿の現在の状態をそのまま表示（編集不可）。これが正本です。斜線＝未確定（計画・申請・調整中）、「－」＝未入力（0人ではありません）。'
     : '✏️ <b>編集（シミュレーション）</b>：セルをタップで 空→●→公→希→有→出。バイトは行に<b>時給×勤務時間</b>を持ち（初期＝実シフトから推定）、●の数×時給×時間で人件費を試算。<b>マスターには書き戻しません</b>。「🔄全同期」=全部を実シフトで上書き／「👔正社員のみ同期」=バイトのシミュは残して正社員シフトだけ追従。';
   $('topnote').style.cssText=_patternMode?'background:#fff7e6;border:1px solid #FABE00;border-radius:8px;':'';
-  if(_patternMode){var _tm=$('tab-master'),_ts=$('tab-sim');if(_tm)_tm.classList.remove('on');if(_ts)_ts.classList.remove('on');}
+  if(_patternMode){['cross','master','sim'].forEach(x=>{const e=$('tab-'+x);if(e)e.classList.remove('on');});}
   const defH=+($('defH').value)||8;
   let html='';let grand=0;
+  if(tab==='cross'&&!_patternMode){renderLoadState();$('stores').innerHTML=crossHtml();$('gbar').innerHTML=crossLegend();$('footmode').textContent='モード：人別（3拠点・閲覧のみ）';$('foottot').textContent='';return;}
+  renderLoadState();
   STORES.forEach(st=>{
     if(isStoreHidden(st.key)){
       html+=`<div class="store collapsed"><div class="collbar"><span style="width:12px;height:12px;border-radius:4px;display:inline-block;background:${st.color}"></span>${st.label}店（非表示）<button onclick="showStore('${st.key}')">表示する</button></div></div>`;
       return;
     }
-    const connected=projConnected(st.proj);
+    const stat=storeStatus(st);const connected=(stat==='ok');
     const data=tab==='sim'?(simByStore[st.key]||{}):(masterByStore[st.key]||{});
     // ★ 各月ごとに人件費を表示（給与タブ保存値=box。当月をハイライト）
     let monthsHtml='';
@@ -580,14 +716,17 @@ function render(){
         const c=storeCost(st.key,data,defH,tab==='sim',ym);
         if(ym===curMonth)grand+=c.total;
         const cls='mcost'+(ym===curMonth?' on':'')+(c.fromBox?' box':'');
-        return `<span class="${cls}" onclick="setMonth('${ym}')">${+ym.slice(5)}月 <b>${yen(c.total)}</b></span>`;
+        const bErr=(tab!=='sim'&&!_patternMode&&st.settingsTbl&&!c.fromBox&&(loadState[st.key]||{}).budgetErr); // 給与の月次予算が読めなかった＝試算値を確定のように出さない
+        const none=(c.days===0&&!c.fromBox)||bErr; // 出勤の入力が無い月・予算が未取得の月は¥0ではなく「－」
+        return `<span class="${cls}" onclick="setMonth('${ym}')" ${none?`title="${bErr?'給与の月次予算を取得できませんでした（再読込してください）':'この月はまだ出勤が入力されていません（¥0ではありません）'}"`:''}>${+ym.slice(5)}月 <b>${none?'－':yen(c.total)}</b></span>`;
       }).join('');
     }
     html+=`<div class="store"><div class="store-h"><span class="sdot" style="background:${st.color}"></span>${st.label}店`+
-      (connected? `<span class="mcosts">${monthsHtml}</span>` : `<span class="cost" style="color:#e8505b">未接続 → 上部でログイン</span>`)+
+      (connected? `<span class="mcosts">${monthsHtml}</span>` : `<span class="cost" style="color:#e8505b">${stat==='unconn'?'未接続 → 上部でログイン（人数・予定は未取得です）':stat==='loading'?'読み込み中…':'⚠️ 取得エラー：'+esc((loadState[st.key]||{}).msg||'')+'（人数0ではありません）'}</span>`)+
       `<button class="eye" title="この店を非表示" onclick="hideStore('${st.key}')">🙈</button>`+
       `</div>`;
     if(connected) html+=gridHtml(st.key,tab==='sim');
+    else html+=`<div style="padding:18px 14px;color:#b91c1c;font-size:12px;font-weight:700;background:#fff5f5">この店の出勤簿は取得できていません。人数・不足の判定はできません（0人・不足なしの意味ではありません）。${stat==='error'?'<button class="btn btn-ghost" style="margin-left:8px" onclick="loadAll()">↻ 再読込</button>':''}</div>`;
     html+=`</div>`;
   });
   $('stores').innerHTML=html;
@@ -597,8 +736,9 @@ function render(){
   STORES.forEach(st=>{const hs=(hidden.staff[st.key]||[]);if(!hs.length)return;hideHtml+=`<span class="hgrp"><b style="color:${st.color}">${st.label}</b>`+hs.map(n=>`<span class="hc" onclick="showStaff('${st.key}','${encodeURIComponent(n)}')">${esc(n)} ↩戻す</span>`).join('')+`</span>`;});
   const hideBar=hideHtml?`<div class="hiddenchips"><span style="color:#9aa6b2">🙈 非表示の人:</span>${hideHtml}</div>`:'';
   $('gbar').innerHTML=`<div class="gbar">${legend}${hideBar}</div>`;
-  $('footmode').textContent=tab==='sim'?'モード：シミュレーション（保存は自動・マスター非干渉）':'モード：実態ミラー';
-  $('foottot').textContent=(tab==='sim'?'シミュ ':'実態 ')+(+curMonth.slice(5))+'月 3店バイト人件費合計 '+yen(grand);
+  $('footmode').textContent=tab==='sim'?'モード：シミュレーション（保存は自動・マスター非干渉）':'モード：出勤簿ミラー';
+  const _unk=STORES.filter(st=>storeStatus(st)!=='ok').map(st=>st.label);
+  $('foottot').textContent=(tab==='sim'?'シミュ ':'出勤簿 ')+(+curMonth.slice(5))+'月 バイト人件費合計 '+(_unk.length===STORES.length?'－':yen(grand))+(_unk.length?'（'+_unk.join('・')+'は未取得のため含まず）':'');
   syncScroll();
 }
 // 全店の横スクロール軸を同期（同じ日付列が揃って見える）
