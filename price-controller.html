@@ -296,6 +296,7 @@ async function load(){
   if(b.ok&&b.data&&b.data[0]){var vb=JSON.parse(b.data[0].value);PRICE.tkm=vb.tkm;ORIG_RAW.tkm=JSON.stringify(vb.tkm);}
   var d=await req(BT,'GET','bt_app_settings?key=eq.bdc_price&select=value');
   if(d.ok&&d.data&&d.data[0]){var vd=JSON.parse(d.data[0].value);PRICE.bdc=vd.bdc;ORIG_RAW.bdc=JSON.stringify(vd.bdc);}
+  await loadRelease();
   ['spk','nha','tkm','bdc'].forEach(loadOcc);
   var tm=['spk','nha','tkm'].map(function(x){return (PRICE[x]||{}).tier_months;}).filter(Boolean)[0];
   if(tm)Object.keys(tm).forEach(function(m){if(['L','R','H'].indexOf(tm[m])>=0)TIER_OF_MONTH[+m]=tm[m];});
@@ -321,6 +322,7 @@ function render(){
      +'<div class="fld"><label>チャイルドシート</label><input type="number" step="50" value="'+seat.child+'" onchange="setSeat(\'child\',this.value)"></div>'
      +'<div class="fld"><label>ジュニアシート</label><input type="number" step="50" value="'+seat.junior+'" onchange="setSeat(\'junior\',this.value)"></div>'
      +'</div></div>'
+     +(STORE==='bdc'?'':untilCard())
      +'<button class="btn save" onclick="save()">💾 保存（この店：'+({spk:'札幌',nha:'那覇',tkm:'高松',bdc:'BUDDICA高松'})[STORE]+'）</button>'
    ))
    +histView();
@@ -527,8 +529,19 @@ function setBase(c,v){PRICE[STORE].price[c]=PRICE[STORE].price[c]||{};var bn=par
 // カレンダー／基本料金で決めた料金をそのまま反映するだけ（ここでは編集しない）。
 // ★未保存の見張り（2026-11-12 ユーザー「保存忘れる仕様だわこれ」）：保存していない変更があれば右下に「未保存・保存」を出し、閉じる・再読み込みの前に確認する
 var SAVED={spk:'',nha:'',tkm:'',bdc:''};
+// 2026-12-17 予約受付期限（book_until）を画面から変えられるように戻した（9/22 の作り直しで欄が消えていた）。
+// 公式HPの予約画面・トップの日付欄の上限・価格の一致・KEYDROP料金がこの日付まで。OTAの解放日より早いと赤で知らせる（毎朝の見張りも同じ判定）。
+var RELEASE={};
+async function loadRelease(){try{var r=await req(MAIN,'GET','ota_release_until_v?select=store,until_max');if(r.ok&&r.data)r.data.forEach(function(x){RELEASE[x.store]=x.until_max;});}catch(e){}}
+function untilCard(){var P=PRICE[STORE];var u=(P&&P.book_until)||'',o=RELEASE[STORE]||'';
+  var warn=(u&&o&&u<o)?'<div style="margin-top:8px;color:#b91c1c;font-weight:700">⚠️ OTAは '+o+' まで売っています。公式HPの受付期限が先に切れます</div>':'';
+  return '<div class="card"><h2>📆 予約受付期限（公式HP）</h2>'
+   +'<div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap">〜 <input type="date" value="'+u+'" onchange="setBookUntil(this.value)" style="padding:8px;border:1px solid #cbd5e1;border-radius:8px;font-size:15px"> まで予約を受け付ける'
+   +'<span class="muted">'+(o?'（OTAの解放日：'+o+' まで）':(STORE==='tkm'?'（高松はOTAの解放日の記録なし）':''))+'</span></div>'
+   +'<div class="muted" style="margin-top:6px">この日より先はトップの日付欄で選べず、予約画面でも受け付けません。変えたら下の「保存」を押してください。</div>'+warn+'</div>';}
+function setBookUntil(v){PRICE[STORE].book_until=(v||'');render();}
 function psnap(P){if(!P)return '';var c=JSON.parse(JSON.stringify(P.channels||{}));Object.keys(c).forEach(function(k){delete c[k].done_tier;delete c[k].entered;});
-  return JSON.stringify({c:c,h:P.high_dates||[],l:P.low_dates||[],i:P.insurance||null,s:P.seat||null,f:P.fixed||null,r:P.rules||null,sa:P.sale||null,q:P.decide_queue||null,t:P.tabirai_request||null});}
+  return JSON.stringify({c:c,h:P.high_dates||[],l:P.low_dates||[],i:P.insurance||null,s:P.seat||null,f:P.fixed||null,r:P.rules||null,sa:P.sale||null,q:P.decide_queue||null,t:P.tabirai_request||null,b:P.book_until||''});}
 function dirtyStores(){return ['spk','nha','tkm','bdc'].filter(function(s){return PRICE[s]&&SAVED[s]&&psnap(PRICE[s])!==SAVED[s];});}
 var SNAME={spk:'札幌',nha:'那覇',tkm:'高松',bdc:'BUDDICA高松'};
 setInterval(function(){var d=(SAVEQ.busy||SAVEQ.pending)?[]:dirtyStores(),b=document.getElementById('unsaved');
@@ -1040,6 +1053,7 @@ async function realSave(s){
   var yenT=function(v){return v==null||v===''||isNaN(+v)?'空':(+v).toLocaleString();};
   var itemTxt=items.filter(function(x){return x.ch!=='official';}).map(function(x){return chanName(x.ch)+' '+x.c+' '+segJp(x.t)+' '+yenT(x.a)+'→'+yenT(x.b);});
   ch=r.site.concat(itemTxt);
+  try{var bu0=(JSON.parse(ORIG_RAW[s]||'{}').book_until||''),bu1=(PRICE[s].book_until||'');if(bu0!==bu1)ch.unshift('予約受付期限 '+(bu0||'なし')+'→'+(bu1||'なし'));}catch(e){}
   if(ch.length||items.length){P.history=P.history||[];P.history.unshift({ts:nowStr(),items:items,changes:ch.slice(0,30).join(' / ')+(ch.length>30?' ほか'+(ch.length-30)+'件':''),snap:{channels:JSON.parse(JSON.stringify(P.channels||{})),high:(P.high_dates||[]).length}});keepHist(P);}
   // ★2026-11-11 ルール・確認待ち・固定・販売だけを変えた保存も変更履歴に残す
   var o0=JSON.parse(ORIG_RAW[s]||'{}'),rk=function(x){return JSON.stringify([x.rules||null,x.decide_queue||null,x.fixed||null]);};
