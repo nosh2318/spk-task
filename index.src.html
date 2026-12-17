@@ -121,9 +121,9 @@ body{font-family:-apple-system,BlinkMacSystemFont,'Segoe UI','Hiragino Kaku Goth
 //    - index.html(このローダー)は絶対キャッシュしない = 常にネットワークで最新版を取得
 //    - sw.js は SW_V(=?v値)を含むキャッシュキーで、版が上がれば旧キャッシュを自動掃除
 //    - sw.js?v=<版> を上げれば .update() で確実に新SWへ入替 → activateで旧キャッシュ全削除
-var CV='spk-v1262';
+var CV='spk-v1263';
 if('serviceWorker' in navigator){
-  navigator.serviceWorker.register('./sw.js?v=1079').then(function(r){try{r.update();}catch(e){}}).catch(function(){});
+  navigator.serviceWorker.register('./sw.js?v=1080').then(function(r){try{r.update();}catch(e){}}).catch(function(){});
 }
 </script>
 <script>
@@ -14442,6 +14442,103 @@ function spkIsNonWorkSym(sym){const s=String(sym||"").trim();if(!s)return false;
 function spkIsBarePlanAtt(a){return !!a&&!a.approved&&!a.absent&&!(a.memo&&a.memo.startsWith("協議中"))&&!(a.memo&&["打刻","打刻中","仮申請"].includes(a.memo))&&!(Array.isArray(a.breaks)&&a.breaks.some(b=>b&&(b.start||b.end)));}
 // 打刻漏れ（出勤 or 退勤が空）。欠勤・協議中は対象外。承認は時刻がそろってから（2026-11-13 退勤未打刻のまま承認済になっていた件）
 function spkMissPunch(a){return !!a&&!a.absent&&!(a.memo&&a.memo.startsWith("協議中"))&&(!a.start||!a.end);}
+// ★ 2026-12-18 MF給与 取込CSV（給与計算の自社化）
+//   給与タブの「実績（勤怠）」＝承認済み勤怠（allStaffData）をそのまま MFクラウド給与の
+//   「支給/控除/勤怠CSVインポート」形式で出す。APPで計算した金額＝MFに入る金額（再計算しない）。
+//   時間は10進（0.00時間）で出す（60進→10進の手換算をなくす）。MF側の勤怠項目の単位も「0.00時間」に合わせる。
+//   設定（MF従業員番号・列名）は app_settings 系の key=mf_payroll_cfg に保存（1アクション＝1件 upsert）。
+const MF_PAY_DEFAULT_COLS={days:"出勤日数",absent:"欠勤日数",hours:"労働時間",otH:"残業時間",base:"基本給",hourly:"時給",otPay:"残業手当",trans:"通勤手当"};
+const MF_PAY_COL_LABEL={days:"出勤日数（勤怠）",absent:"欠勤日数（勤怠）",hours:"労働時間（勤怠・10進）",otH:"残業時間（勤怠・10進）",base:"月給（支給）",hourly:"時給・日給の計（支給）",otPay:"残業代（支給）",trans:"交通費（支給・非課税通勤手当）"};
+function MfPayrollExport({staff,allStaffData,viewYM,storeKey,storeLabel,settingsTable,todayJST}){
+  const[open,setOpen]=useState(false);
+  const[cfg,setCfg]=useState({version:"2",codes:{},cols:{...MF_PAY_DEFAULT_COLS},on:{},hhmm:false});
+  const[editCols,setEditCols]=useState(false);
+  const[msg,setMsg]=useState("");
+  const KEY="mf_payroll_cfg";
+  React.useEffect(()=>{if(!open||typeof sb==="undefined"||!sb)return;(async()=>{try{const{data}=await sb.from(settingsTable).select("value").eq("key",KEY).maybeSingle();if(data&&data.value){const v=JSON.parse(data.value);setCfg(c=>({...c,...v,cols:{...MF_PAY_DEFAULT_COLS,...(v.cols||{})},codes:v.codes||{},on:v.on||{}}));}}catch(e){console.warn("[mf_payroll_cfg]",e);}})();},[open,settingsTable]);
+  const save=async(next)=>{setCfg(next);try{await sb.from(settingsTable).upsert({key:KEY,value:JSON.stringify(next)},{onConflict:"key"});setMsg("保存しました");setTimeout(()=>setMsg(""),1500);}catch(e){setMsg("保存失敗: "+(e.message||e));}};
+  const colOn=k=>cfg.on[k]!==false;
+  const r2=x=>Math.round((x||0)*100)/100;
+  const fmtH=h=>{h=r2(h);if(!cfg.hhmm)return h.toFixed(2);const m=Math.round(h*60);return Math.floor(m/60)+":"+String(m%60).padStart(2,"0");};
+  const rows=(staff||[]).map(s=>{
+    const d=allStaffData[s.name];if(!d)return null;
+    const monthly=(!d.isP)||d.isMonthlyPart?(s.monthlySalary||0):0;
+    const otPay=d.actualOtPay||0;
+    const hourly=d.isP?Math.max(0,(d.actualWage||0)-otPay-(d.isMonthlyPart?monthly:0)):0;
+    const pending=(d.days||[]).filter(x=>x.att&&!x.att.approved&&!x.att.absent&&x.date<=todayJST).length;
+    return{name:s.name,type:s.type,code:(cfg.codes[s.name]||"").trim(),days:d.actualDays||0,absent:d.absentDays||0,hours:d.actualHours||0,otH:d.actualOtH||0,
+      base:monthly,hourly:Math.round(hourly),otPay:Math.round(otPay),trans:d.actualTransport||0,pending,
+      active:(d.actualDays||0)>0||monthly>0};
+  }).filter(Boolean);
+  const target=rows.filter(r=>r.active);
+  const noCode=target.filter(r=>!r.code);
+  const pendingTotal=target.reduce((a,r)=>a+r.pending,0);
+  const keys=Object.keys(MF_PAY_DEFAULT_COLS).filter(colOn);
+  const download=()=>{
+    if(noCode.length&&!confirm("MF従業員番号が未入力の人（"+noCode.map(r=>r.name).join("・")+"）はCSVに入りません。続けますか？"))return;
+    if(pendingTotal&&!confirm("未承認の勤怠が "+pendingTotal+" 件あります（給与に入っていません）。このまま出しますか？"))return;
+    const q=v=>{v=String(v==null?"":v);return /[",\n]/.test(v)?'"'+v.replace(/"/g,'""')+'"':v;};
+    const head=["Version","従業員識別子","従業員コード",...keys.map(k=>cfg.cols[k]||MF_PAY_DEFAULT_COLS[k])];
+    const lines=[head.map(q).join(",")];
+    target.filter(r=>r.code).forEach(r=>{
+      const val=k=>{
+        if(k==="hours"||k==="otH")return r[k]?fmtH(r[k]):(k==="hours"?fmtH(0):"");
+        if(k==="base")return r.base?r.base:"";      // 空欄＝MF側の値を上書きしない
+        if(k==="hourly")return r.type==="アルバイト"?r.hourly:"";
+        if(k==="otPay")return r.otPay?r.otPay:"";
+        return r[k];
+      };
+      lines.push([cfg.version||"2","",r.code,...keys.map(val)].map(q).join(","));
+    });
+    const blob=new Blob(["\ufeff"+lines.join("\r\n")+"\r\n"],{type:"text/csv;charset=utf-8"});
+    const a=document.createElement("a");a.href=URL.createObjectURL(blob);a.download="MF給与_"+storeKey+"_"+viewYM+".csv";document.body.appendChild(a);a.click();setTimeout(()=>{URL.revokeObjectURL(a.href);a.remove();},500);
+  };
+  const th={padding:"4px 6px",fontSize:10,color:"#475569",fontWeight:700,borderBottom:"1px solid #e2e8f0",whiteSpace:"nowrap",textAlign:"right"};
+  const td={padding:"4px 6px",fontSize:11,borderBottom:"1px solid #f1f5f9",whiteSpace:"nowrap",textAlign:"right"};
+  return(
+    <div style={{marginBottom:12,border:"1px solid #c7d2fe",borderRadius:10,background:"#eef2ff"}}>
+      <button onClick={()=>setOpen(!open)} style={{width:"100%",display:"flex",justifyContent:"space-between",alignItems:"center",padding:"8px 12px",background:"transparent",border:"none",cursor:"pointer",fontSize:12,fontWeight:800,color:"#3730a3"}}>
+        <span>📤 MF給与へ取込CSV（{ymLabel(viewYM)}・{storeLabel}）</span><span>{open?"▲":"▼"}</span>
+      </button>
+      {open&&<div style={{padding:"0 12px 12px"}}>
+        <div style={{fontSize:10,color:"#4338ca",lineHeight:1.6,marginBottom:8}}>
+          承認済みの勤怠だけを集計します。金額はこの画面の計算そのまま（MFでは社会保険・所得税・住民税だけ計算）。時間は10進（例 7時間30分＝7.50）。<br/>
+          MF：給与計算 → メニュー →「支給/控除/勤怠CSVインポート」で取込。列名はMFの項目名と完全一致が必要（下の「列名を合わせる」で変更）。
+        </div>
+        {pendingTotal>0&&<div style={{fontSize:11,fontWeight:700,color:"#b45309",background:"#fffbeb",border:"1px solid #fde68a",borderRadius:6,padding:"6px 8px",marginBottom:8}}>⚠️ 未承認の勤怠 {pendingTotal} 件（実績タブで承認すると反映）</div>}
+        {noCode.length>0&&<div style={{fontSize:11,fontWeight:700,color:"#b91c1c",background:"#fef2f2",border:"1px solid #fecaca",borderRadius:6,padding:"6px 8px",marginBottom:8}}>MF従業員番号が未入力：{noCode.map(r=>r.name).join("・")}</div>}
+        <div style={{overflowX:"auto",background:"#fff",borderRadius:8,border:"1px solid #e2e8f0"}}>
+          <table style={{borderCollapse:"collapse",width:"100%"}}>
+            <thead><tr><th style={{...th,textAlign:"left"}}>スタッフ</th><th style={th}>MF従業員番号</th><th style={th}>出勤</th><th style={th}>欠勤</th><th style={th}>労働時間</th><th style={th}>残業h</th><th style={th}>月給</th><th style={th}>時給・日給計</th><th style={th}>残業代</th><th style={th}>交通費</th></tr></thead>
+            <tbody>{rows.map(r=><tr key={r.name} style={{opacity:r.active?1:.45}}>
+              <td style={{...td,textAlign:"left",fontWeight:700}}>{r.name}<span style={{fontSize:9,color:"#94a3b8",marginLeft:4}}>{r.type}</span>{r.pending>0&&<span style={{fontSize:9,color:"#b45309",marginLeft:4}}>未承認{r.pending}</span>}</td>
+              <td style={td}><input defaultValue={cfg.codes[r.name]||""} key={r.name+"_"+(cfg.codes[r.name]||"")} onBlur={e=>{const v=e.target.value.trim();if(v===(cfg.codes[r.name]||""))return;save({...cfg,codes:{...cfg.codes,[r.name]:v}});}} style={{width:70,padding:"2px 4px",fontSize:11,border:"1px solid #cbd5e1",borderRadius:4,textAlign:"right"}}/></td>
+              <td style={td}>{r.days}</td><td style={td}>{r.absent||""}</td><td style={td}>{fmtH(r.hours)}</td><td style={td}>{r.otH?fmtH(r.otH):""}</td>
+              <td style={td}>{r.base?r.base.toLocaleString():""}</td><td style={td}>{r.type==="アルバイト"?r.hourly.toLocaleString():""}</td><td style={td}>{r.otPay?r.otPay.toLocaleString():""}</td><td style={td}>{r.trans.toLocaleString()}</td>
+            </tr>)}</tbody>
+          </table>
+        </div>
+        <div style={{display:"flex",gap:8,alignItems:"center",marginTop:8,flexWrap:"wrap"}}>
+          <button onClick={download} style={{padding:"6px 14px",borderRadius:8,border:"none",background:"#4f46e5",color:"#fff",fontWeight:800,fontSize:12,cursor:"pointer"}}>⬇ CSVを出す（{target.filter(r=>r.code).length}人）</button>
+          <button onClick={()=>setEditCols(!editCols)} style={{padding:"6px 10px",borderRadius:8,border:"1px solid #c7d2fe",background:"#fff",color:"#4338ca",fontWeight:700,fontSize:11,cursor:"pointer"}}>列名を合わせる</button>
+          {msg&&<span style={{fontSize:11,color:"#16a34a",fontWeight:700}}>{msg}</span>}
+        </div>
+        {editCols&&<div style={{marginTop:8,background:"#fff",border:"1px solid #e2e8f0",borderRadius:8,padding:8}}>
+          <div style={{fontSize:10,color:"#64748b",marginBottom:6}}>MFのサンプルCSV（給与計算→メニュー→支給/控除/勤怠CSVインポート→サンプルCSV）の見出しと同じ名前にしてください。使わない列はチェックを外す。</div>
+          {Object.keys(MF_PAY_DEFAULT_COLS).map(k=><div key={k} style={{display:"flex",gap:6,alignItems:"center",marginBottom:4,fontSize:11}}>
+            <input type="checkbox" checked={colOn(k)} onChange={e=>save({...cfg,on:{...cfg.on,[k]:e.target.checked}})}/>
+            <span style={{width:170,color:"#475569"}}>{MF_PAY_COL_LABEL[k]}</span>
+            <input defaultValue={cfg.cols[k]} key={k+"_"+cfg.cols[k]} onBlur={e=>{const v=e.target.value.trim()||MF_PAY_DEFAULT_COLS[k];if(v===cfg.cols[k])return;save({...cfg,cols:{...cfg.cols,[k]:v}});}} style={{flex:1,padding:"3px 6px",fontSize:11,border:"1px solid #cbd5e1",borderRadius:4}}/>
+          </div>)}
+          <div style={{display:"flex",gap:10,alignItems:"center",marginTop:6,fontSize:11,color:"#475569"}}>
+            <label>Version <input defaultValue={cfg.version} key={"v_"+cfg.version} onBlur={e=>{const v=e.target.value.trim()||"2";if(v!==cfg.version)save({...cfg,version:v});}} style={{width:40,padding:"2px 4px",fontSize:11,border:"1px solid #cbd5e1",borderRadius:4}}/></label>
+            <label><input type="checkbox" checked={!!cfg.hhmm} onChange={e=>save({...cfg,hhmm:e.target.checked})}/> 時間を「時:分」で出す（MFの単位が000時間00分の場合）</label>
+          </div>
+        </div>}
+      </div>}
+    </div>
+  );
+}
 function AttendanceManager({shifts,staff,today,attendance,onAttendanceChange}){
   const WK=["日","月","火","水","木","金","土"];
   const todayYM=toYM(today);
@@ -14884,6 +14981,7 @@ ALTER TABLE staff ADD COLUMN IF NOT EXISTS monthly_salary INTEGER DEFAULT 0;`}
       <div style={{fontSize:16,fontWeight:900,color:"#1e293b"}}>{ymLabel(viewYM)}</div>
       <button onClick={()=>setViewYM(ymOff(viewYM,1))} style={{padding:"4px 10px",fontSize:16,background:"#f1f5f9",border:"1px solid #e2e8f0",borderRadius:6,cursor:"pointer",fontWeight:700,color:"#2563eb"}}>&gt;</button>
     </div>
+    <MfPayrollExport staff={staff} allStaffData={allStaffData} viewYM={viewYM} storeKey="spk" storeLabel="札幌" settingsTable="app_settings" todayJST={new Date().toLocaleDateString("sv-SE",{timeZone:"Asia/Tokyo"})}/>
     {/* サブタブ */}
     <div style={{display:"flex",gap:0,marginBottom:14,background:"#f1f5f9",borderRadius:10,padding:3}}>
       {[{id:"budget",l:"予算（シフト）"},{id:"actual",l:"実績（勤怠）"},{id:"detail",l:"給与明細"},{id:"overtime",l:"🟠🟣 残業・休日出勤"}].map(t=>
@@ -27145,7 +27243,7 @@ function VehicleRankingTab({vehicles,data,fleet,store}){
     </details>
   </div>;
 }
-const APP_VERSION="v4.7.791";
+const APP_VERSION="v4.7.792";
 // ★ 2026-05-11: APP起動時にDBへ現在バージョンを記録（GAS監視→Slack通知用）
 setTimeout(async function(){
   try{
