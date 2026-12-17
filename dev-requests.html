@@ -38,17 +38,7 @@ a{color:var(--blue)}
 </style></head><body>
 <header><h1>開発・業務依頼</h1></header>
 <div class="wrap">
-  <div class="card" id="login" hidden>
-    <h2>ログイン</h2>
-    <p class="note" style="margin:0 0 10px">那覇・札幌の業務アプリと同じIDとパスワードで入れます。業務アプリで入っていれば、この画面は出ません。</p>
-    <div class="grid" style="grid-template-columns:140px 1fr 1fr">
-      <label>店<select id="l_dom"><option value="spk.hdm">札幌</option><option value="nha.hdm">那覇</option><option value="">メールで入る</option></select></label>
-      <label>ID（またはメール）<input id="l_id" autocomplete="username" autocapitalize="off" spellcheck="false"></label>
-      <label>パスワード<input id="l_pw" type="password" autocomplete="current-password"></label>
-    </div>
-    <button id="l_go">ログイン</button><div id="l_msg"></div>
-  </div>
-  <div id="main" hidden>
+  <div id="main">
     <div class="card">
       <h2>新しい依頼</h2>
       <div class="grid">
@@ -83,6 +73,7 @@ const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': 
 const BUCKET = 'dev-requests', MAX_FILES = 6, MAX_SIZE = 10 * 1024 * 1024;
 const STATUSES = ['受付', '承認済み', '作業中', '判断待ち', '完了', '見送り'];
 let ME = null, IS_OWNER = false, FILTER = '進行中', ROWS = [], LOGS = {};
+const ANON_ID = 'anon_' + Math.random().toString(36).slice(2, 10);
 if (new URLSearchParams(location.search).get('embed')) document.body.classList.add('embed');
 const today = () => new Date(Date.now() + 9 * 3600e3).toISOString().slice(0, 10);
 const jst = t => t ? new Date(t).toLocaleString('ja-JP', { timeZone: 'Asia/Tokyo', month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' }) : '';
@@ -108,14 +99,15 @@ $('send').addEventListener('click', async () => {
     const paths = [];
     for (let i = 0; i < files.length; i++) {
       const f = files[i], ext = (f.name.match(/\.([A-Za-z0-9]{1,5})$/) || [, f.type === 'application/pdf' ? 'pdf' : 'jpg'])[1].toLowerCase();
-      const p = `${ME.id}/${Date.now()}_${i}.${ext}`;
+      const folder = ME ? ME.id : ANON_ID;
+      const p = `${folder}/${Date.now()}_${i}.${ext}`;
       const r = await SB.storage.from(BUCKET).upload(p, f, { contentType: f.type || undefined, upsert: false });
       if (r.error) throw new Error('画像を送れませんでした：' + r.error.message);
       paths.push(p);
     }
     const r = await SB.from('dev_requests').insert({
       req_date: $('f_date').value || today(), requester: who, store: $('f_store').value, priority: $('f_pri').value,
-      problem: prob, want, urls, notes: $('f_notes').value.trim() || null, images: paths, created_by: ME.id
+      problem: prob, want, urls, notes: $('f_notes').value.trim() || null, images: paths, created_by: ME ? ME.id : null
     }).select('id').single();
     if (r.error) throw new Error(r.error.message);
     store.set('devreq-who', who);
@@ -194,26 +186,13 @@ $('list').addEventListener('click', async e => {
   finally { b.disabled = false; }
 });
 
-$('l_go').addEventListener('click', async () => {
-  const id = $('l_id').value.trim(), pw = $('l_pw').value, dom = $('l_dom').value;
-  if (!id || !pw) return say($('l_msg'), 'IDとパスワードを入れてください。', false);
-  const email = id.includes('@') ? id : (dom ? id.toLowerCase() + '@' + dom : '');
-  if (!email) return say($('l_msg'), 'メールで入るときは、メールアドレスを入れてください。', false);
-  $('l_go').disabled = true;
-  const r = await SB.auth.signInWithPassword({ email, password: pw });
-  $('l_go').disabled = false;
-  if (r.error) return say($('l_msg'), 'ログインできませんでした。IDとパスワードを確かめてください。', false);
-  store.set('devreq-dom', dom); location.reload();
-});
-$('l_pw').addEventListener('keydown', e => { if (e.key === 'Enter') $('l_go').click(); });
-
 (async () => {
   const { data } = await SB.auth.getSession();
-  if (!data.session) { const d = store.get('devreq-dom'); if (d !== '' && d) $('l_dom').value = d; $('login').hidden = false; return; }
-  ME = data.session.user;
-  const o = await SB.rpc('dev_req_is_owner'); IS_OWNER = o.data === true;
+  if (data.session) {
+    ME = data.session.user;
+    const o = await SB.rpc('dev_req_is_owner'); IS_OWNER = o.data === true;
+  }
   $('f_date').value = today(); $('f_who').value = store.get('devreq-who') || (IS_OWNER ? '代表' : '');
-  $('main').hidden = false;
   await load();
   setInterval(() => { if (!document.hidden) load(); }, 60000);
 })();
