@@ -442,7 +442,7 @@ Deno.serve(async (req) => {
   const now = Date.now();
   let ua: unknown = null; try { ua = await uaRemind(now, dry); } catch (e) { console.error("[ua remind]", String(e)); ua = { error: String(e) }; }
   let dropoff: unknown = null; try { dropoff = await doRemind(now, dry); } catch (e) { console.error("[dropoff remind]", String(e)); dropoff = { error: String(e) }; }
-  const [a, b] = await Promise.all([rpc(SB_URL, SB_KEY, "mpadmin_pending"), rpc(BT_URL, BT_ANON, "mpadmin_pending_bt")]);
+  const [a, b] = await Promise.all([rpc(SB_URL, SB_KEY, "mpadmin_pending"), rpc(BT_URL, Deno.env.get("BT_SERVICE_KEY") || BT_ANON, "mpadmin_pending_bt") /* ★2026-12-19 一覧は anon で読めなくした＝BT の service key で読む */]);
   const hot: { x: any; st: number; el: number }[] = [];
   for (const x of a.concat(b)) {
     if (!x || x.status !== "requested") continue;

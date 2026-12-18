@@ -19,7 +19,14 @@ serve(async (req) => {
     const p = await req.json();
     const PIN = Deno.env.get("ADMIN_PIN") || "";
     if (!PIN || String(p.admin_pin || "") !== PIN) return J({ ok: false, error: "pin" }, 401);
-    const from = String(p.from || "").slice(0, 10), to = String(p.to || "").slice(0, 10);
+    /* ★2026-12-19 承認待ち一覧（顧客名・メール・マイページ鍵を含む）は anon で読めないようにし、この PIN ゲート経由だけで返す */
+    if (p.action === "pending") {
+      const sp = createClient(SB, SR);
+      const [a, b] = await Promise.all([sp.rpc("mpadmin_pending_bt"), sp.rpc("mpadmin_pending_staff_bt")]);
+      if (a.error) throw a.error;
+      return J({ ok: true, req: Array.isArray(a.data) ? a.data : [], stf: (b.data && typeof b.data === "object" && !Array.isArray(b.data)) ? b.data : null });
+    }
+    const from =String(p.from || "").slice(0, 10), to = String(p.to || "").slice(0, 10);
     if (!/^\d{4}-\d{2}-\d{2}$/.test(from) || !/^\d{4}-\d{2}-\d{2}$/.test(to)) return J({ ok: false, error: "from/to" }, 400);
     const sb = createClient(SB, SR);
     const { data: rs, error } = await sb.from("bt_reservations")

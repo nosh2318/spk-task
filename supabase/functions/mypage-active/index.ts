@@ -46,6 +46,13 @@ serve(async (req) => {
     if (!PIN || String(p.admin_pin || "") !== PIN) return J({ ok: false, error: "pin" }, 401);
     const sb = createClient(SB, SR);
 
+    /* ★2026-12-19 承認待ち一覧（顧客名・メール・マイページ鍵を含む）は anon で読めないようにし、この PIN ゲート経由だけで返す */
+    if (p.action === "pending") {
+      const [a, b] = await Promise.all([sb.rpc("mpadmin_pending"), sb.rpc("mpadmin_pending_staff")]);
+      if (a.error) throw a.error;
+      return J({ ok: true, req: Array.isArray(a.data) ? a.data : [], stf: (b.data && typeof b.data === "object" && !Array.isArray(b.data)) ? b.data : null });
+    }
+
     if (p.action === "agg") {
       const tokens = (Array.isArray(p.tokens) ? p.tokens : []).map(String).filter(Boolean).slice(0, 3000);
       return J({ ok: true, agg: await agg(sb, tokens) });
