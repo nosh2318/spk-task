@@ -84,6 +84,7 @@
   #imgPrev.show{display:flex}
   #imgPrev img{height:40px;border-radius:6px}
   #imgPrev .rm{cursor:pointer;color:#fca5a5;font-weight:900}
+  body.but .imgbtn{display:none}
 </style></head>
 <body>
 <div class="hd">
@@ -92,6 +93,7 @@
   <button class="stbtn on" id="st_spk" onclick="setStore('spk')">❄️ 札幌</button>
   <button class="stbtn" id="st_nha" onclick="setStore('nha')">🌺 那覇</button>
   <button class="stbtn" id="st_tkm" onclick="setStore('tkm')">🍜 高松</button>
+  <button class="stbtn" id="st_but" onclick="setStore('but')">🟠 BUDDICA</button>
   <span style="width:10px"></span>
   <button class="stbtn on" id="bx_active" onclick="setBox('active')">📥 対応中</button>
   <button class="stbtn" id="bx_done" onclick="setBox('done')">✅ 完了BOX</button>
@@ -115,8 +117,25 @@
 const U='https://ckrxttbnawkclshczsia.supabase.co';
 const AK='sb_publishable_aTVhlY0YD-5BBfI03ZNnsg_MzO_vsIe';
 const EF=U+'/functions/v1/cs-chat';
-let STORE=(new URLSearchParams(location.search).get('store')||'spk'), JWT='', curTid=(new URLSearchParams(location.search).get('id')||''), poll=null, BOX='active';
-function ef(body){return fetch(EF,{method:'POST',headers:{apikey:AK,'Authorization':'Bearer '+AK,'Content-Type':'application/json'},body:JSON.stringify(Object.assign({store:STORE,staff_token:JWT},body))}).then(r=>r.json());}
+let STORE=(new URLSearchParams(location.search).get('store')||'spk');document.addEventListener('DOMContentLoaded',()=>{document.body.classList.toggle('but',STORE==='but');const b=document.getElementById('st_but');if(b&&STORE==='but'){['spk','nha','tkm'].forEach(k=>document.getElementById('st_'+k).classList.remove('on'));b.classList.add('on');}});let  JWT='', curTid=(new URLSearchParams(location.search).get('id')||''), poll=null, BOX='active';
+/* ★2026-12-18 BUDDICA（高松・ご利用ガイド）のチャット＝受け箱は BT の bt_guide_msgs。HANDYMAN の cs-chat は通さない。
+   読み書きは BT の EF bt-guide-chat-admin（この画面のログイン JWT で本人確認）。画面の部品は同じものを使い、ここで形だけ合わせる。 */
+const BT_EF='https://ggqugvyskyiblxiycpci.supabase.co/functions/v1/bt-guide-chat-admin';
+function efBut(body){
+  const a=body.action, map={staff_list:{action:'list',box:BOX},staff_thread:{action:'thread',reservation_id:body.thread_id},staff_send:{action:'reply',reservation_id:body.thread_id,body:body.body},staff_mark:{action:'done',reservation_id:body.thread_id}};
+  if(a==='staff_mark'&&body.work_status!=='完了')return Promise.resolve({ok:true});
+  const q=map[a];if(!q)return Promise.resolve({ok:false,error:'BUDDICA では使えない操作です'});
+  const call=x=>fetch(BT_EF,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(Object.assign({staff_token:JWT},x))}).then(r=>r.json()).catch(()=>({ok:false}));
+  const msgs=l=>(l||[]).map(m=>({sender:m.who==='staff'?'staff':'customer',body:(m.kind&&m.kind!=='chat'?'【'+({extend:'延長の依頼',option:'チャイルドシートの依頼',change:'変更の依頼',arrived:'空港に着きました',late:'少し遅れます'}[m.kind]||m.kind)+'】':'')+(m.body||''),created_at:m.created_at}));
+  return call(q).then(r=>{
+    if(!r||!r.ok)return r||{ok:false};
+    if(a==='staff_list')return {ok:true,threads:(r.list||[]).map(t=>({id:t.reservation_id,reservation_id:t.reservation_id,cust_name:t.name,last_msg_at:t.last_at,last_msg:(t.kinds&&t.kinds.length?'【'+t.kinds.join('・')+'】':'')+(t.last_body||''),work_status:BOX==='done'?'完了':'未対応'}))};
+    if(a==='staff_thread'){const rv=r.reservation||{};return {ok:true,reservation:{start_date:rv.start_date,end_date:rv.end_date,ota:rv.ota,vehicle_class:rv.vehicle_class,name:rv.name},thread:{reservation_id:rv.id,cust_name:rv.name,work_status:BOX==='done'?'完了':'未対応'},messages:msgs(r.msgs)};}
+    if(a==='staff_send')return call({action:'thread',reservation_id:body.thread_id}).then(t=>({ok:true,messages:msgs(t&&t.msgs),mail:r.mailed,reason:r.reason}));
+    return {ok:true};
+  });
+}
+function ef(body){if(STORE==='but')return efBut(body);return fetch(EF,{method:'POST',headers:{apikey:AK,'Authorization':'Bearer '+AK,'Content-Type':'application/json'},body:JSON.stringify(Object.assign({store:STORE,staff_token:JWT},body))}).then(r=>r.json());}
 function esc(s){return String(s||'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));} // ★security 2026-10-23: 引用符もエスケープ
 /* ★2026-09-06 本文内のURLを自動でハイパーリンク化（escで無害化してからhttp(s)を<a>に） */
 function linkify(s){return esc(s).replace(/\n/g,'<br>').replace(/(https?:\/\/[^\s<]+)/g,'<a href="$1" target="_blank" rel="noopener" style="color:#93c5fd;text-decoration:underline;word-break:break-all">$1</a>');}
@@ -125,7 +144,7 @@ async function doLogin(){
   const nm=document.getElementById('lname').value.trim(), pin=document.getElementById('lpin').value.trim();
   const em=document.getElementById('lerr'); em.textContent='';
   if(!nm||!pin){em.textContent='名前と番号を入力してください';return;}
-  const email=nm.indexOf('@')>=0?nm:(nm+'@'+(STORE==='tkm'?'spk':STORE)+'.hdm'); // 高松は札幌のアカウントで入る
+  const email=nm.indexOf('@')>=0?nm:(nm+'@'+((STORE==='tkm'||STORE==='but')?'spk':STORE)+'.hdm'); // 高松・BUDDICA は札幌のアカウントで入る
   try{
     const r=await fetch(U+'/auth/v1/token?grant_type=password',{method:'POST',headers:{apikey:AK,'Content-Type':'application/json'},body:JSON.stringify({email,password:pin})}).then(r=>r.json());
     if(!r.access_token){em.textContent='ログインできませんでした（名前/番号を確認）';return;}
@@ -138,7 +157,7 @@ async function doLogin(){
     if(curTid)openThread(curTid);
   }catch(e){em.textContent='通信エラー';}
 }
-function setStore(s){STORE=s;document.getElementById('st_spk').classList.toggle('on',s==='spk');document.getElementById('st_nha').classList.toggle('on',s==='nha');document.getElementById('st_tkm').classList.toggle('on',s==='tkm');curTid='';document.getElementById('pane').innerHTML='<div class="nopane">← 左の一覧からお客様を選択</div>';loadList();}
+function setStore(s){STORE=s;document.getElementById('st_spk').classList.toggle('on',s==='spk');document.getElementById('st_nha').classList.toggle('on',s==='nha');document.getElementById('st_tkm').classList.toggle('on',s==='tkm');document.getElementById('st_but').classList.toggle('on',s==='but');document.body.classList.toggle('but',s==='but');curTid='';document.getElementById('pane').innerHTML='<div class="nopane">← 左の一覧からお客様を選択</div>';loadList();}
 function setBox(b){BOX=b;document.getElementById('bx_active').classList.toggle('on',b==='active');document.getElementById('bx_done').classList.toggle('on',b==='done');document.getElementById('unreadWrap').style.display=(b==='done')?'none':'';curTid='';document.getElementById('pane').innerHTML='<div class="nopane">← 左の一覧からお客様を選択</div>';loadList();}
 async function loadList(){
   const only=document.getElementById('unreadOnly').checked;
@@ -157,7 +176,7 @@ async function loadList(){
 const WS_LIST=[['未対応','mi'],['対応中','ch'],['完了','cp']];
 function wsCls(ws){return ({'未対応':'ws-mi','対応中':'ws-ch','対応済み':'ws-ch','完了':'ws-cp'})[ws]||'ws-mi';}
 function wsBadge(ws){ws=ws||'未対応';return `<span class="wsbadge ${wsCls(ws)}">${ws}</span>`;}
-function wsSeg(id,cur){cur=cur||'未対応';return `<span class="ws-seg" onclick="event.stopPropagation()">`+WS_LIST.map(([w,c])=>`<button class="b-${c} ${w===cur?'on':''}" onclick="event.stopPropagation();setStatus('${id}','${w}')">${w}</button>`).join('')+`</span>`;}
+function wsSeg(id,cur){cur=cur||'未対応';return `<span class="ws-seg" onclick="event.stopPropagation()">`+WS_LIST.filter(([w])=>!(STORE==='but'&&w==='対応中')).map(([w,c])=>`<button class="b-${c} ${w===cur?'on':''}" onclick="event.stopPropagation();setStatus('${id}','${w}')">${w}</button>`).join('')+`</span>`;}
 async function setStatus(id,ws){
   if(ws==='完了'&&!confirm('このチャットを「完了」にしますか？（一覧から外れます）'))return;
   const r=await ef({action:'staff_mark',thread_id:id,work_status:ws});
@@ -190,13 +209,17 @@ function closePane(){document.getElementById('pane').classList.remove('show');cu
 let _prevUnread=0,_ac=null;
 function beep(){try{_ac=_ac||new (window.AudioContext||window.webkitAudioContext)();const o=_ac.createOscillator(),g=_ac.createGain();o.connect(g);g.connect(_ac.destination);o.type='sine';o.frequency.value=880;g.gain.value=0.09;o.start();setTimeout(()=>{o.frequency.value=1180;},130);setTimeout(()=>{o.stop();},300);}catch(e){}}
 function setBadge(id,n){const b=document.getElementById(id);if(!b)return;let base=b.getAttribute('data-base');if(base==null){base=b.textContent.replace(/\s*\d+$/,'').trim();b.setAttribute('data-base',base);}b.innerHTML=base+(n>0?` <span class="tabbadge">${n}</span>`:'');}
-function refreshAlert(){
+/* BUDDICA の未対応件数＝BT の bt_guide_open_count()（数だけ・公開キー） */
+let _butN=0;const BT_U='https://ggqugvyskyiblxiycpci.supabase.co',BT_AK='eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImdncXVndnlza3lpYmx4aXljcGNpIiwicm9sZSI6ImFub24iLCJpYXQiOjE3NzgxMDc3NjksImV4cCI6MjA5MzY4Mzc2OX0.uNhWcBd_Dl5nzemZDQfJ8mQV6iY73MwystGGpTRPC18';
+function refreshBut(){return fetch(BT_U+'/rest/v1/rpc/bt_guide_open_count',{signal:(window.AbortSignal&&AbortSignal.timeout)?AbortSignal.timeout(3000):undefined,method:'POST',headers:{apikey:BT_AK,'Authorization':'Bearer '+BT_AK,'Content-Type':'application/json'},body:'{}'}).then(r=>r.ok?r.json():null).then(o=>{_butN=(o&&+o.chat)||0;}).catch(()=>{});}
+function refreshAlert(){refreshBut().then(_refreshAlert);}
+function _refreshAlert(){
   fetch(U+'/rest/v1/rpc/cs_chat_pending',{method:'POST',headers:{apikey:AK,'Authorization':'Bearer '+AK,'Content-Type':'application/json'},body:'{}'}).then(r=>r.json()).then(o=>{
-    if(!o||typeof o!=='object')return; const spk=o.spk||0,nha=o.nha||0,tkm=o.tkm||0,tot=spk+nha+tkm;
-    const bar=document.getElementById('alertBar');
-    if(tot>0){bar.className='show';bar.innerHTML=`🔴 未対応チャット <b>${tot}</b>件！ `+[spk?`札幌 ${spk}`:'',nha?`那覇 ${nha}`:'',tkm?`高松 ${tkm}`:''].filter(Boolean).join('・')+`　タップで表示→返信してください`;document.title=`🔴(${tot}) CSチャット管理`;if(tot>_prevUnread)beep();}
+    if(!o||typeof o!=='object')return; const spk=o.spk||0,nha=o.nha||0,tkm=o.tkm||0;let tot=spk+nha+tkm;
+    const bar=document.getElementById('alertBar');const but=_butN;tot+=but;
+    if(tot>0){bar.className='show';bar.innerHTML=`🔴 未対応チャット <b>${tot}</b>件！ `+[spk?`札幌 ${spk}`:'',nha?`那覇 ${nha}`:'',tkm?`高松 ${tkm}`:'',but?`BUDDICA ${but}`:''].filter(Boolean).join('・')+`　タップで表示→返信してください`;document.title=`🔴(${tot}) CSチャット管理`;if(tot>_prevUnread)beep();}
     else{bar.className='';document.title='CSチャット管理';}
-    setBadge('st_spk',spk);setBadge('st_nha',nha);setBadge('st_tkm',tkm);
+    setBadge('st_spk',spk);setBadge('st_nha',nha);setBadge('st_tkm',tkm);setBadge('st_but',but);
     _prevUnread=tot;
   }).catch(()=>{});
 }
