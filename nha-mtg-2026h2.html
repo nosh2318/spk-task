@@ -152,6 +152,46 @@ function setupMonthCollapse(months){
   try{COLL=new Set(JSON.parse(localStorage.getItem(KEY)||"[]"));}catch(e){COLL=new Set();}
   var tables=document.querySelectorAll("#body table");
   function save(){try{localStorage.setItem(KEY,JSON.stringify(Array.from(COLL)));}catch(e){}}
+  /* 2026-12-18 オーナー「札幌と那覇のKPIも同じくそろえて」（高松 99dbea15・242b77eb と同じ）＋核§4（KPI画面の表は全表で月の縦線をそろえる・月の幅は全表共通）：
+     表ごとに列幅が内容・小列の数で変わり月の縦線がそろっていなかった。→ いったん内容どおりに測り、全表で最も広い月幅・区分列幅を共通にして固定（数字のはみ出し防止は維持）。画面表示だけ・印刷は従来どおり */
+  function alignMonths(){
+    if(!Array.prototype.some.call(tables,function(t){return t.offsetWidth>0;}))return;
+    var st=document.getElementById("mwAlign");if(st)st.parentNode.removeChild(st);
+    var MW=0,LW=0,saved=[],subs=[],subMax=[];
+    /* 測る間だけ表を内容どおりの幅に（min-width:100%・個別の min-width で引き伸ばされた幅を測らない） */
+    tables.forEach(function(t,i){saved[i]=t.getAttribute("style");t.style.setProperty("table-layout","auto","important");t.style.setProperty("min-width","0","important");t.style.setProperty("width","max-content","important");});
+    tables.forEach(function(t,ti){
+      var cols=t.querySelectorAll("colgroup col");var sub=Math.max(1,Math.round((cols.length-1)/N));
+      t.setAttribute("data-mwi",ti);subs[ti]=sub;var sm=[];for(var s=0;s<sub;s++)sm[s]=0;var whole=0;
+      t.querySelectorAll("tr").forEach(function(tr){
+        var d=0,ch=tr.children;
+        for(var k=0;k<ch.length;k++){var c=ch[k],w=c.getBoundingClientRect().width,cs=c.colSpan||1;
+          if(c.classList.contains("l")){if(w>LW)LW=w;continue;}
+          if(!c.classList.contains("mcol")&&c.getAttribute("data-m")!=null){if(cs>=sub){if(w>whole)whole=w;}else if(cs==1){var si=d%sub;if(w>sm[si])sm[si]=w;}}
+          d+=cs;}
+      });
+      subMax[ti]=sm;var need=Math.max(whole,sm.reduce(function(a,b){return a+b;},0));if(need>MW)MW=need;
+    });
+    tables.forEach(function(t,i){if(saved[i]==null)t.removeAttribute("style");else t.setAttribute("style",saved[i]);});
+    if(!MW||!LW)return;
+    MW=Math.ceil(MW);LW=Math.ceil(LW);
+    var W=LW;for(var i=0;i<N;i++)W+=COLL.has(i)?24:MW;
+    var css="@media screen{#body .tw table{table-layout:fixed!important;min-width:0!important;width:"+W+"px!important}#body .tw table col:first-child{width:"+LW+"px!important}";
+    /* 月の中の小列（予約数・売上…）は内容の比率で分け、月の合計幅は全表で同じ */
+    tables.forEach(function(t,ti){var sub=subs[ti],sm=subMax[ti],tot=sm.reduce(function(a,b){return a+b;},0);
+      var used=0;for(var s=0;s<sub;s++){var w=s==sub-1?MW-used:Math.floor((sub==1||!tot)?MW/sub:MW*sm[s]/tot);used+=w;css+="#body .tw table[data-mwi=\""+ti+"\"] col:nth-child("+sub+"n+"+(2+s)+"){width:"+w+"px}";}});
+    css+="}";
+    st=document.createElement("style");st.id="mwAlign";st.textContent=css;document.head.appendChild(st);
+  }
+  /* 非表示(親の別タブ・display:none)で描画された時は幅0で測れない→表示された時(resize)に測り直す */
+  /* 小タブ（着地見込み等）を開いた状態で描画→KPIへ切替、も同じ。#body の幅が変わった（0→表示も含む）時だけ測り直す */
+  window._mwAlign=alignMonths;
+  if(!window._mwAlignHooked){window._mwAlignHooked=1;var _mwT,_mwLast=-1,bd=document.getElementById("body");
+    var kick=function(){clearTimeout(_mwT);_mwT=setTimeout(function(){var w=bd?bd.offsetWidth:0;if(w>0&&w!==_mwLast&&window._mwAlign){window._mwAlign();if(document.getElementById("mwAlign"))_mwLast=w;}},120);};
+    if(bd&&window.ResizeObserver)new ResizeObserver(kick).observe(bd);
+    window.addEventListener("resize",function(){_mwLast=-1;kick();});
+    window._mwAlignReset=function(){_mwLast=-1;};}
+  if(window._mwAlignReset)window._mwAlignReset();
   function apply(){
     tables.forEach(function(t){
       var cols=t.querySelectorAll("colgroup col");var sub=Math.max(1,Math.round((cols.length-1)/N));
@@ -161,6 +201,7 @@ function setupMonthCollapse(months){
         for(var k=0;k<ch.length;k++){var cell=ch[k];if(cell.classList.contains("l"))continue;var mi=Math.floor(d/sub);cell.setAttribute("data-m",mi);if(COLL.has(mi))cell.classList.add("mcol");else cell.classList.remove("mcol");d+=(cell.colSpan||1);}
       });
     });
+    alignMonths();
     document.querySelectorAll("#body th.mh").forEach(function(th){th.onclick=function(){var mi=+th.getAttribute("data-m");if(COLL.has(mi))COLL.delete(mi);else COLL.add(mi);save();apply();};});
     document.querySelectorAll("#body td.mcol,#body th.mcol").forEach(function(el){el.onclick=function(){COLL.delete(+el.getAttribute("data-m"));save();apply();};});
   }
