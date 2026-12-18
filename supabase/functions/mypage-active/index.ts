@@ -50,7 +50,9 @@ serve(async (req) => {
     if (p.action === "pending") {
       const [a, b] = await Promise.all([sb.rpc("mpadmin_pending"), sb.rpc("mpadmin_pending_staff")]);
       if (a.error) throw a.error;
-      return J({ ok: true, req: Array.isArray(a.data) ? a.data : [], stf: (b.data && typeof b.data === "object" && !Array.isArray(b.data)) ? b.data : null });
+      /* 鍵（token）は返さない・メールは有無だけ（画面は有無しか使わない） */
+      const req2 = (Array.isArray(a.data) ? a.data : []).map((x: any) => { const { token: _t, ...r } = x || {}; return { ...r, mail: !!(x && x.mail) }; });
+      return J({ ok: true, req: req2, stf: (b.data && typeof b.data === "object" && !Array.isArray(b.data)) ? b.data : null });
     }
 
     if (p.action === "agg") {

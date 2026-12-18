@@ -22,4 +22,5 @@ returns jsonb language sql security definer set search_path=public as $$
     where c.store='nha' and (c.status='requested' or (c.status in ('approved','rejected','acknowledged') and c.created_at>now()-interval '30 days'))
   ) t;
 $$;
-grant execute on function mpadmin_pending() to anon, authenticated;
+-- 2026-12-19 anon/authenticated への grant は廃止（顧客名・メール・鍵が公開キーで読めたため）。本番は service_role のみ。一覧は EF mypage-active(-bt) の action:"pending"（管理 PIN 付き）から返す
+revoke execute on function mpadmin_pending() from public, anon, authenticated;

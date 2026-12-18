@@ -24,7 +24,9 @@ serve(async (req) => {
       const sp = createClient(SB, SR);
       const [a, b] = await Promise.all([sp.rpc("mpadmin_pending_bt"), sp.rpc("mpadmin_pending_staff_bt")]);
       if (a.error) throw a.error;
-      return J({ ok: true, req: Array.isArray(a.data) ? a.data : [], stf: (b.data && typeof b.data === "object" && !Array.isArray(b.data)) ? b.data : null });
+      /* 鍵（token）は返さない・メールは有無だけ（画面は有無しか使わない） */
+      const req2 = (Array.isArray(a.data) ? a.data : []).map((x: any) => { const { token: _t, ...r } = x || {}; return { ...r, mail: !!(x && x.mail) }; });
+      return J({ ok: true, req: req2, stf: (b.data && typeof b.data === "object" && !Array.isArray(b.data)) ? b.data : null });
     }
     const from =String(p.from || "").slice(0, 10), to = String(p.to || "").slice(0, 10);
     if (!/^\d{4}-\d{2}-\d{2}$/.test(from) || !/^\d{4}-\d{2}-\d{2}$/.test(to)) return J({ ok: false, error: "from/to" }, 400);
