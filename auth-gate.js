@@ -10,6 +10,7 @@
   var URL_ = C.url, KEY = C.key;
   var REF = (URL_.match(/https:\/\/([a-z0-9]+)\.supabase\.co/) || [])[1];
   var SKEY = C.storageKey || ('sb-' + REF + '-auth-token');
+  var DOM = C.emailDomain || 'spk.hdm';   /* 高松APP: ユーザー名(oshita 等)→ oshita@bt.hdm（メインアプリの BT_USER_MAP と同じ規則） */
   function now(){ return Math.floor(Date.now()/1000); }
   function read(){
     try{
@@ -47,8 +48,8 @@
       ov.style.cssText = 'position:fixed;inset:0;background:rgba(15,23,42,.92);display:flex;align-items:center;justify-content:center;z-index:2147483647;padding:20px;font-family:-apple-system,BlinkMacSystemFont,sans-serif';
       ov.innerHTML = '<form style="background:#fff;padding:28px 24px;border-radius:14px;width:92%;max-width:340px;text-align:center">'
         + '<div style="font-size:17px;font-weight:800;margin-bottom:4px">スタッフログイン</div>'
-        + '<div style="font-size:12px;color:#64748b;margin-bottom:14px">管理アプリと同じメールアドレス・パスワード</div>'
-        + '<input name="e" type="email" autocomplete="username" autocapitalize="off" placeholder="メールアドレス" style="width:100%;padding:10px;border:1.5px solid #cbd5e1;border-radius:8px;font-size:15px;margin-bottom:8px;box-sizing:border-box">'
+        + '<div style="font-size:12px;color:#64748b;margin-bottom:14px">管理アプリと同じ' + (DOM ? 'ID・パスワード' : 'メールアドレス・パスワード') + '</div>'
+        + '<input name="e" type="' + (DOM ? 'text' : 'email') + '" autocomplete="username" autocapitalize="off" placeholder="' + (DOM ? 'ID' : 'メールアドレス') + '" style="width:100%;padding:10px;border:1.5px solid #cbd5e1;border-radius:8px;font-size:15px;margin-bottom:8px;box-sizing:border-box">'
         + '<input name="p" type="password" autocomplete="current-password" placeholder="パスワード" style="width:100%;padding:10px;border:1.5px solid #cbd5e1;border-radius:8px;font-size:15px;margin-bottom:8px;box-sizing:border-box">'
         + '<div class="er" style="color:#dc2626;font-size:12px;font-weight:700;min-height:16px;margin-bottom:6px"></div>'
         + '<button type="submit" style="width:100%;padding:11px;background:#2563eb;color:#fff;border:none;border-radius:9px;font-size:14px;font-weight:800">ログイン</button></form>';
@@ -57,6 +58,7 @@
       f.onsubmit = async function(ev){
         ev.preventDefault();
         var e = f.e.value.trim(), p = f.p.value;
+        if(DOM && e && e.indexOf('@') < 0) e = e.toLowerCase() + '@' + DOM;
         if(!e || !p){ er.textContent = 'メールとパスワードを入力してください'; return; }
         b.disabled = true; b.textContent = '確認中...'; er.textContent = '';
         try{ var j = await grant('password', {email:e, password:p}); ov.remove(); pending = null; resolve(j.access_token); }
@@ -89,6 +91,15 @@
     }
     return r;
   }
-  window.HMAuth = { require:require_, current:current, headers:headers, fetch:authFetch, key:KEY, url:URL_, storageKey:SKEY,
+  /* supabase-js（createClient）のページ用: クライアントが既にセッションを拾っていればそのまま、
+     無ければログイン画面→得たトークンを setSession で渡す（高松APP 追加・2026-12-19） */
+  async function attach(sb){
+    try{ var g = await sb.auth.getSession(); if(g && g.data && g.data.session) return g.data.session.access_token; }catch(e){}
+    var tok = await require_(); var s = read();
+    var r = await sb.auth.setSession({access_token:tok, refresh_token:(s && s.refresh_token) || ''});
+    if(r && r.error) console.warn('[auth-gate] setSession', r.error.message);
+    return tok;
+  }
+  window.HMAuth = { require:require_, current:current, headers:headers, fetch:authFetch, attach:attach, key:KEY, url:URL_, storageKey:SKEY,
     logout:function(){ try{ localStorage.removeItem(SKEY); }catch(e){} location.reload(); } };
 })();
