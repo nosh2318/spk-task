@@ -15,6 +15,7 @@
   + 'mpadmin_pending_bt mpadmin_pending_bt_count mpadmin_pending_staff_bt mpadmin_handoff_bt bt_inquiry_pending '
   + 'bt_guide_open_count bt_ota_event_coupon bt_ota_settlement_v2 bt_hq_monthly_rows bt_peer_shift').split(' ').forEach(function(n){ OK[n] = 1; });
   var orig = window.fetch.bind(window);
+  var PIN_OK = {bt_guide_open_count:1, mpadmin_handoff_bt:1};
   var MAIN_URL = 'https://ckrxttbnawkclshczsia.supabase.co';
   var MAIN_PUB = 'sb_publishable_aTVhlY0YD-5BBfI03ZNnsg_MzO_vsIe';
   function expOf(t){ try{ return JSON.parse(atob(t.split('.')[1].replace(/-/g,'+').replace(/_/g,'/'))).exp || 0; }catch(e){ return 0; } }
@@ -56,7 +57,9 @@
       if(m && OK[m[1]]){
         var inp = input, ini = init;
         return mainJwt().then(function(jwt){
-        if(!jwt) return orig(inp, ini);
+        var pin = null;
+        if(!jwt && PIN_OK[m[1]]){ try{ pin = localStorage.getItem('mpa_pin') || null; }catch(e){} }   // 2026-12-19: ログインが無いマイページ管理（PIN）用の道
+        if(!jwt && !pin) return orig(inp, ini);
         init = ini || {};
         {
           var method = String(init.method || (typeof input !== 'string' && input.method) || 'GET').toUpperCase();
@@ -68,7 +71,8 @@
           }
           var key = hdrGet(init.headers, 'apikey');
           if(!key){ var a = hdrGet(init.headers, 'authorization'); if(a) key = String(a).replace(/^Bearer\s+/i, ''); }
-          var h = {'apikey': key || '', 'Authorization': 'Bearer ' + (key || ''), 'x-main-jwt': jwt, 'Content-Type': 'application/json'};
+          var h = {'apikey': key || '', 'Authorization': 'Bearer ' + (key || ''), 'Content-Type': 'application/json'};
+          if(jwt) h['x-main-jwt'] = jwt; else h['x-admin-pin'] = pin;
           var o = {method:'POST', headers:h, body:JSON.stringify({fn:m[1], args:args})};
           if(init.signal) o.signal = init.signal;
           return orig(RELAY, o);
