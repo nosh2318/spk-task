@@ -140,7 +140,7 @@ const SB_KEY = (__newKey("SUPABASE_SECRET_KEYS", "edge") || Deno.env.get("SUPABA
 const CRON_SECRET = Deno.env.get("CRON_SECRET")!;
 const BT_URL = "https://ggqugvyskyiblxiycpci.supabase.co";
 // BT の公開(anon)キー。mypage-active.html / mypage-admin と同じ値（anon RPC のみ使用）
-const BT_ANON = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImdncXVndnlza3lpYmx4aXljcGNpIiwicm9sZSI6ImFub24iLCJpYXQiOjE3NzgxMDc3NjksImV4cCI6MjA5MzY4Mzc2OX0.uNhWcBd_Dl5nzemZDQfJ8mQV6iY73MwystGGpTRPC18";
+const BT_ANON = "sb_publishable_fI8HYYDFn3Soa4kOMbNCAA_oOxGPPKV";
 const H = { apikey: SB_KEY, Authorization: `Bearer ${SB_KEY}`, "Content-Type": "application/json" };
 const PAGE = "https://nosh2318.github.io/spk-task/mypage-active.html";
 

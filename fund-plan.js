@@ -5,7 +5,7 @@
 // 書くのは「カードで払う日」だけ（hq_maint_pay・1整備＝1行）。他は読むだけ。設計メモ docs/設計_資金計画_車検点検修理_2026-10-24.md
 // 引き継ぎ ~/Desktop/HANDYMAN/引き継ぎ_資金計画_車検点検_2026-11-08.md
 const MAIN_URL='https://ckrxttbnawkclshczsia.supabase.co',MAIN_ANON='sb_publishable_aTVhlY0YD-5BBfI03ZNnsg_MzO_vsIe';
-const BT_URL='https://ggqugvyskyiblxiycpci.supabase.co',BT_ANON='eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImdncXVndnlza3lpYmx4aXljcGNpIiwicm9sZSI6ImFub24iLCJpYXQiOjE3NzgxMDc3NjksImV4cCI6MjA5MzY4Mzc2OX0.uNhWcBd_Dl5nzemZDQfJ8mQV6iY73MwystGGpTRPC18';
+const BT_URL='https://ggqugvyskyiblxiycpci.supabase.co',BT_ANON='sb_publishable_fI8HYYDFn3Soa4kOMbNCAA_oOxGPPKV';
 const ST={nha:'那覇',spk:'札幌',bt:'高松'},STORES=['nha','spk','bt'];
 // 種別＝配車表のラベルどおり（メンテナンスは修理と分ける・オーナー確定 2026-10-24）
 const TY={sk:{l:'車検',s:'車検',c:'var(--sk)'},tk:{l:'点検',s:'点検',c:'var(--tk)'},rp:{l:'修理',s:'修理',c:'var(--rp)'},mt:{l:'メンテナンス',s:'メンテ',c:'var(--mt)'},ot:{l:'その他',s:'その他',c:'var(--ot)'}},TYS=['sk','tk','rp','mt','ot'];

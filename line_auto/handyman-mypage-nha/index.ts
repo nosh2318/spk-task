@@ -58,7 +58,7 @@ async function slackResv(text: string, blocks?: unknown): Promise<boolean> {
 // 顧客へメール通知（LINEは当面使わずメールのみ・2026-08-27 オーナー指示）
 // rent-handyman.com は MAIN の Resend では送れないため BT project の notice-mail-send 経由で送る。
 const BT_NOTICE_URL = "https://ggqugvyskyiblxiycpci.supabase.co/functions/v1/notice-mail-send";
-const BT_ANON = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImdncXVndnlza3lpYmx4aXljcGNpIiwicm9sZSI6ImFub24iLCJpYXQiOjE3NzgxMDc3NjksImV4cCI6MjA5MzY4Mzc2OX0.uNhWcBd_Dl5nzemZDQfJ8mQV6iY73MwystGGpTRPC18";
+const BT_ANON = "sb_publishable_fI8HYYDFn3Soa4kOMbNCAA_oOxGPPKV";
 async function mailCustomer(resvNo: string, subject: string, text: string): Promise<void> {
   const secret = Deno.env.get("NOTICE_MAIL_SECRET");
   if (!secret) { console.log("[mail skip] no NOTICE_MAIL_SECRET", resvNo); return; }

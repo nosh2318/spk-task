@@ -8,7 +8,7 @@ import { chromium } from 'playwright';
 import { writeFileSync } from 'node:fs';
 
 const MAIN = { url: 'https://ckrxttbnawkclshczsia.supabase.co', key: 'sb_publishable_aTVhlY0YD-5BBfI03ZNnsg_MzO_vsIe' };
-const BT = { url: 'https://ggqugvyskyiblxiycpci.supabase.co', key: 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImdncXVndnlza3lpYmx4aXljcGNpIiwicm9sZSI6ImFub24iLCJpYXQiOjE3NzgxMDc3NjksImV4cCI6MjA5MzY4Mzc2OX0.uNhWcBd_Dl5nzemZDQfJ8mQV6iY73MwystGGpTRPC18' };
+const BT = { url: 'https://ggqugvyskyiblxiycpci.supabase.co', key: 'sb_publishable_fI8HYYDFn3Soa4kOMbNCAA_oOxGPPKV' };
 // 公式サイトの車カードは「総額÷日数を100円で丸めた1日あたり」(avg100)、KEYDROP は「初日の1日料金」(first)
 // 11/28 旧サイト rent-handyman.com/official-flow.html は 404（ページが無い）。OFFICIAL_OLD は照合の対象から外した（点検表にも「照合対象外」と出す）
 const TARGETS = [
