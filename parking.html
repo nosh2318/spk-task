@@ -284,10 +284,14 @@ body.guiding .cbay.free{border-color:#002063 !important}
 <div class="toast" id="toast"></div>
 <div id="modalRoot"></div>
 
+<script>window.HM_AUTH_CFG={url:'https://ckrxttbnawkclshczsia.supabase.co',key:'sb_publishable_aTVhlY0YD-5BBfI03ZNnsg_MzO_vsIe'};</script><script src="auth-gate.js"></script>
 <script>
 const MAIN_SB="https://ckrxttbnawkclshczsia.supabase.co";
 const MAIN_ANON="sb_publishable_aTVhlY0YD-5BBfI03ZNnsg_MzO_vsIe";
-const sb=window.supabase.createClient(MAIN_SB,MAIN_ANON,{auth:{persistSession:false,autoRefreshToken:false}});/* ★2026-12-07 駐車場DBを本体(main)へ統合（旧 parking-app は毎日止まるため・ORG-20261124-141011-923）。常に anon で読む */
+/* 2026-12-19 侵入対応: スタッフログイン必須。DB はログイン中スタッフのトークンで読む書く（公開キー単体では読めない） */
+let TK=null;
+async function hmTok(){const t=await HMAuth.current();if(t){TK=t;return t;}TK=await HMAuth.require();return TK;}
+const sb=window.supabase.createClient(MAIN_SB,MAIN_ANON,{accessToken:hmTok});/* ★2026-12-07 駐車場DBを本体(main)へ統合（旧 parking-app は毎日止まるため・ORG-20261124-141011-923）。常に anon で読む */
 
 /* ===== 💳 駐車場決済(trustpark) カードコピペ機能 ===== */
 /* カードはmain DBにAES-256-GCM暗号化保管。PIN認証でEF経由復号→コピー→trustparkに貼付。 */
@@ -937,7 +941,7 @@ async function loadMemos(){try{const{data,error}=await sb.from("parking_car_memo
 
 // ===== 読み込み・リアルタイム =====
 async function loadRoster(){
-  try{const r=await fetch(MAIN_SB+"/rest/v1/rpc/spk_fleet_for_parking",{method:"POST",headers:{"apikey":MAIN_ANON,"Authorization":"Bearer "+MAIN_ANON,"Content-Type":"application/json"},body:"{}"});
+  try{const r=await fetch(MAIN_SB+"/rest/v1/rpc/spk_fleet_for_parking",{method:"POST",headers:{"apikey":MAIN_ANON,"Authorization":"Bearer "+(await hmTok()),"Content-Type":"application/json"},body:"{}"});
     const d=await r.json();if(Array.isArray(d))ROSTER=d.filter(v=>v&&v.name).map(v=>({id:v.name+"-"+v.no,n:v.name,p:String(v.no||""),c:v.type||"H"}));
   }catch(e){console.log("roster err",e);}
 }
@@ -945,15 +949,15 @@ async function loadSpots(){
   try{const{data,error}=await sb.from("parking_spots").select("*").order("id");if(!error&&data){SPOTS=data.map(r=>({id:r.id,no:r.no,carId:r.car_id,memo:r.memo||"",keyInside:r.key_inside,wash:r.wash_status||null}));return true;}}catch(e){console.log("spots err",e);}return false;
 }
 async function loadReturns(){
-  try{const r=await fetch(MAIN_SB+"/rest/v1/rpc/spk_parking_returns_today",{method:"POST",headers:{"apikey":MAIN_ANON,"Authorization":"Bearer "+MAIN_ANON,"Content-Type":"application/json"},body:"{}"});
+  try{const r=await fetch(MAIN_SB+"/rest/v1/rpc/spk_parking_returns_today",{method:"POST",headers:{"apikey":MAIN_ANON,"Authorization":"Bearer "+(await hmTok()),"Content-Type":"application/json"},body:"{}"});
     const d=await r.json();if(Array.isArray(d))RETURNS=d.map(x=>({id:x.name+"-"+x.no,n:x.name,p:String(x.no||""),c:x.type||"H",time:x.return_time||"",staff:x.staff||""}));}catch(e){console.log("returns err",e);}
 }
 async function loadOutNow(){
-  try{const r=await fetch(MAIN_SB+"/rest/v1/rpc/spk_parking_out_now",{method:"POST",headers:{"apikey":MAIN_ANON,"Authorization":"Bearer "+MAIN_ANON,"Content-Type":"application/json"},body:"{}"});
+  try{const r=await fetch(MAIN_SB+"/rest/v1/rpc/spk_parking_out_now",{method:"POST",headers:{"apikey":MAIN_ANON,"Authorization":"Bearer "+(await hmTok()),"Content-Type":"application/json"},body:"{}"});
     const d=await r.json();if(Array.isArray(d)){OUT_NOW=new Set(d.map(x=>x.name+"-"+x.no));OUT_LIST=d.map(x=>({id:x.name+"-"+x.no,n:x.name,p:String(x.no||"")}));}}catch(e){console.log("outnow err",e);}
 }
 async function loadDeparts(){
-  try{const r=await fetch(MAIN_SB+"/rest/v1/rpc/spk_parking_departs_today",{method:"POST",headers:{"apikey":MAIN_ANON,"Authorization":"Bearer "+MAIN_ANON,"Content-Type":"application/json"},body:"{}"});
+  try{const r=await fetch(MAIN_SB+"/rest/v1/rpc/spk_parking_departs_today",{method:"POST",headers:{"apikey":MAIN_ANON,"Authorization":"Bearer "+(await hmTok()),"Content-Type":"application/json"},body:"{}"});
     const d=await r.json();if(Array.isArray(d))DEPART_TODAY=new Set(d.map(x=>x.name+"-"+x.no));}catch(e){console.log("departs err",e);}
 }
 // ===== ★2026-11-08 接続できない時も「最後に読めた配置」を表示（駐車場DB停止の再発対策） =====
@@ -967,6 +971,7 @@ function pkSetOffline(on){_pkOffline=on;const b=$("pkOffline");if(!b)return;
   else{b.style.display="none";$("st").textContent="🟢 稼働中";}}
 function pkWithTimeout(pr,ms){return Promise.race([pr,new Promise(r=>setTimeout(()=>r("timeout"),ms))]);}
 async function boot(){
+  await hmTok(); /* 2026-12-19 侵入対応: 未ログインならログイン画面 */
   if(pkLoadCache()){try{render();}catch(e){console.log("cache render err",e);}$("st").textContent="接続中…（前回の表示）";}
   const all=Promise.all([loadRoster(),loadSpots(),loadReturns(),loadMeta(),loadRental(),loadOutNow(),loadDeparts(),loadPlaces(),loadMemos()]);
   const first=await pkWithTimeout(all,10000);
