@@ -25707,6 +25707,19 @@ function App(){
     const prev=data;
     const next=prev.map(r=>r.id===id?{...r,...changes}:r);
     const updated=next.find(r=>r.id===id);
+    /* ★2026-12-19 日程変更の二重配車止め：二重配車の防止(reassignVehicle)は配車の付け替えだけで、予約一覧の日程変更は素通り＝黙って同じ車に重なっていた。
+       貸出日/返却日が変わり、配車中の車が別の予約と重なるなら保存しない（相手の予約を出す）。書込なし。 */
+    const _old=prev.find(r=>r.id===id)||{};
+    const _dateChg=!!updated&&(norm(_old.lendDate)!==norm(updated.lendDate)||norm(_old.returnDate)!==norm(updated.returnDate));
+    if(_dateChg&&updated.status!=="cancelled"){
+      const _vc=(fleetRefApp.current||{})[id];
+      const _cf=_vc?checkVehicleConflict(_vc,id,next,fleetRefApp.current):null;
+      if(_cf){
+        const _vn=(vehicles||[]).find(x=>x.code===_vc);
+        alert("⚠️ この日程では保存できません。\n\n配車中の車"+(_vn?"（"+_vn.name+" "+_vn.no+"）":"")+"に、"+fmtD(_cf.lendDate)+"〜"+fmtD(_cf.returnDate)+"「"+_cf.name+"」様の予約が入っています。\n\n先に配車表で車を替えてから、日程を変えてください。");
+        return false;
+      }
+    }
     setData(next);
     try{localStorage.setItem("spk_reservations_backup",JSON.stringify(next));}catch(e){}
     markLocalChange("reservations");
@@ -25714,6 +25727,21 @@ function App(){
     try{
       if(updated)await DB.upsertReservations([updated]);
     }catch(e){console.error("[updateRes] DB save error",e);return false;}
+    /* ★2026-12-19 日程変更で作業の日付も移す：作業(tasks.date)は古い日に残り、だれかがOPで新しい日を開くまでスタッフ画面(spk_staff_view)に古い日で出ていた。
+       この予約の未完了の作業だけ・日付の列だけを書く（貸出 d-＝新しい貸出日／事前駐車 pp-d-＝その前日／返却 c-・乗捨回収 dr-c-＝新しい返却日）。 */
+    if(_dateChg&&sb){
+      const _mv=[];
+      if(norm(_old.lendDate)!==norm(updated.lendDate)){_mv.push([norm(_old.lendDate),norm(updated.lendDate),["d-"+id]]);_mv.push([dOff(norm(_old.lendDate),-1),dOff(norm(updated.lendDate),-1),["pp-d-"+id]]);}
+      if(norm(_old.returnDate)!==norm(updated.returnDate))_mv.push([norm(_old.returnDate),norm(updated.returnDate),["c-"+id,"dr-c-"+id]]);
+      for(const[od,nd,ids]of _mv){
+        if(!od||!nd)continue;
+        try{
+          const{error:_me}=await sb.from("tasks").update({date:nd}).in("_id",ids).eq("date",od).not("done","is",true);
+          if(_me)throw _me;
+          const _l=DB._lsLoad(od);if(_l)DB._lsSave(_l.filter(x=>ids.indexOf(x._id)<0),od);
+        }catch(e){console.error("[updateRes→task date]",e);}
+      }
+    }
     // ★ OPシートタスクにも連動（time/place/insurance/opts/vehicle）
     if(updated){
       const syncFields={};
@@ -27147,7 +27175,7 @@ function VehicleRankingTab({vehicles,data,fleet,store}){
     </details>
   </div>;
 }
-const APP_VERSION="v4.7.793";
+const APP_VERSION="v4.7.794";
 // ★ 2026-05-11: APP起動時にDBへ現在バージョンを記録（GAS監視→Slack通知用）
 setTimeout(async function(){
   try{
