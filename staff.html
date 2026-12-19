@@ -644,10 +644,15 @@ function openCarmon(){window.open("https://web.carmon.alpine-srv.net/","_blank")
 function openLicense(rid,name){window.open("license.html?id="+encodeURIComponent(rid)+"&name="+encodeURIComponent(name),"_blank");}
 // ★2026-09-24 引き継ぎ・申し送り（高松→札幌横展開）
 var HO_MAP={};
+// 2026-12-19 侵入対応：表を直接読まず、スタッフURLのtokenで確かめる関数(rpc)経由に。返り値 {ok,rows,...}／ok=false は error
+function stRpc(fn,body){
+  return fetch(SB+"/rest/v1/rpc/"+fn,{method:"POST",headers:{"apikey":ANON,"Authorization":"Bearer "+ANON,"Content-Type":"application/json"},body:JSON.stringify(body)})
+    .then(function(r){return r.json();})
+    .then(function(j){ if(!j||j.ok===false||j.code) throw new Error((j&&(j.error||j.message))||"error"); return j; });
+}
 function saLoadHO(cb){
-  fetch(SB+"/rest/v1/spk_handover_notes?select=reservation_id",{headers:{apikey:ANON,Authorization:"Bearer "+ANON}})
-   .then(function(r){return r.json();})
-   .then(function(rows){HO_MAP={};(rows||[]).forEach(function(x){HO_MAP[x.reservation_id]=(HO_MAP[x.reservation_id]||0)+1;});window.HO_MAP=HO_MAP;cb&&cb();})
+  stRpc("staff_ho_counts",{p_store:"spk",p_token:TOKEN})
+   .then(function(j){HO_MAP={};(j.rows||[]).forEach(function(x){HO_MAP[x.reservation_id]=(HO_MAP[x.reservation_id]||0)+(Number(x.n)||0);});window.HO_MAP=HO_MAP;cb&&cb();})
    .catch(function(){cb&&cb();});
 }
 window.saHandover=function(resv){
@@ -657,7 +662,7 @@ window.saHandover=function(resv){
   function close(){document.body.removeChild(ov);}
   function esc2(s){return String(s==null?"":s).replace(/[&<>"]/g,function(c){return{"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c];});}
   var recs=[], editId=null;
-  function fetchRecs(cb){fetch(SB+"/rest/v1/spk_handover_notes?reservation_id=eq."+encodeURIComponent(resv)+"&select=*&order=created_at.desc",{headers:{apikey:ANON,Authorization:"Bearer "+ANON}}).then(function(r){return r.json();}).then(function(rows){recs=rows||[];cb&&cb();}).catch(function(){cb&&cb();});}
+  function fetchRecs(cb){stRpc("staff_ho_list",{p_store:"spk",p_token:TOKEN,p_resv:resv}).then(function(j){recs=j.rows||[];cb&&cb();}).catch(function(){cb&&cb();});}
   function draw(){
     var list = recs.length? recs.map(function(r){return '<div style="border:1px solid #fde68a;background:#fffbeb;border-radius:8px;padding:8px 10px;margin-bottom:6px">'
         +'<div style="display:flex;align-items:center;gap:8px;margin-bottom:3px"><span style="font-size:10px;color:#92400e;font-weight:700">'+esc2(r.rec_date||"")+'</span>'+(r.staff?'<span style="font-size:10px;font-weight:700;color:#374151">👤'+esc2(r.staff)+'</span>':'')
@@ -678,13 +683,10 @@ window.saHandover=function(resv){
     ov.querySelector("#hsave").onclick=function(){
       var note=(ov.querySelector("#hnote").value||"").trim(), staff=(ov.querySelector("#hstaff").value||"").trim();
       if(!note){alert("内容を入力してください");return;}
-      var url=SB+"/rest/v1/spk_handover_notes", opt;
-      if(editId){opt={method:"PATCH",headers:{apikey:ANON,Authorization:"Bearer "+ANON,"Content-Type":"application/json",Prefer:"return=minimal"},body:JSON.stringify({staff:staff,note:note,updated_at:new Date().toISOString()})};url+="?id=eq."+editId;}
-      else{opt={method:"POST",headers:{apikey:ANON,Authorization:"Bearer "+ANON,"Content-Type":"application/json",Prefer:"return=minimal"},body:JSON.stringify({reservation_id:resv,staff:staff,note:note})};}
-      fetch(url,opt).then(function(r){if(!r.ok)throw 0;editId=null;fetchRecs(function(){saLoadHO(function(){try{if(typeof MODE==="undefined"||MODE==="tasks")load();}catch(e){}});draw();});}).catch(function(){alert("保存に失敗しました");});
+      stRpc("staff_ho_save",{p_store:"spk",p_token:TOKEN,p_id:editId||null,p_resv:resv,p_staff:staff,p_note:note,p_delete:false}).then(function(){editId=null;fetchRecs(function(){saLoadHO(function(){try{if(typeof MODE==="undefined"||MODE==="tasks")load();}catch(e){}});draw();});}).catch(function(){alert("保存に失敗しました");});
     };
     Array.prototype.forEach.call(ov.querySelectorAll("[data-e]"),function(b){b.onclick=function(){editId=b.getAttribute("data-e");draw();};});
-    Array.prototype.forEach.call(ov.querySelectorAll("[data-d]"),function(b){b.onclick=function(){if(!confirm("この記録を削除しますか？"))return;fetch(SB+"/rest/v1/spk_handover_notes?id=eq."+b.getAttribute("data-d"),{method:"DELETE",headers:{apikey:ANON,Authorization:"Bearer "+ANON,Prefer:"return=minimal"}}).then(function(){fetchRecs(function(){saLoadHO();draw();});});};});
+    Array.prototype.forEach.call(ov.querySelectorAll("[data-d]"),function(b){b.onclick=function(){if(!confirm("この記録を削除しますか？"))return;stRpc("staff_ho_save",{p_store:"spk",p_token:TOKEN,p_id:b.getAttribute("data-d"),p_resv:resv,p_staff:null,p_note:null,p_delete:true}).then(function(){fetchRecs(function(){saLoadHO();draw();});}).catch(function(){alert("削除に失敗しました");});};});
   }
   ov.onclick=function(e){if(e.target===ov)close();};
   document.body.appendChild(ov);
@@ -925,10 +927,8 @@ window.openPetty=function(ym){
   if(!nm){setContent('<div class="empty">スタッフ情報の読み込み後にご利用ください</div>');return;}
   busy("小口現金を読み込み中…");
   // ★前月繰越を出すため全期間を取得（当月はym一致で抽出／前月繰越はym<当月から導出＝台帳から導出・繰越行は作らない）
-  var q=SB+"/rest/v1/spk_petty_cash?staff_name=eq."+encodeURIComponent(nm)+"&order=date.asc,created_at.asc&select=*";
-  fetch(q,{headers:{"apikey":ANON,"Authorization":"Bearer "+ANON}})
-    .then(function(r){return r.json();})
-    .then(function(rows){ PETTY_ALL=Array.isArray(rows)?rows:[]; PETTY_ROWS=PETTY_ALL.filter(function(r){return (r.ym||String(r.date||"").slice(0,7))===PETTY_YM;}); renderPetty(); })
+  stRpc("spk_staff_petty_rows",{p_token:TOKEN})
+    .then(function(j){ var rows=j.rows; PETTY_ALL=Array.isArray(rows)?rows.slice().sort(function(x,y){return String(x.date||"").localeCompare(String(y.date||""))||String(x.created_at||"").localeCompare(String(y.created_at||""));}):[]; PETTY_ROWS=PETTY_ALL.filter(function(r){return (r.ym||String(r.date||"").slice(0,7))===PETTY_YM;}); renderPetty(); })
     .catch(function(){setContent('<div class="err" style="margin:16px 0">⚠️ 通信エラー<br><button onclick="openPetty(\''+PETTY_YM+'\')">再読み込み</button></div>');});
 };
 function renderPetty(){
@@ -1249,10 +1249,8 @@ function fetchLic(d){
     var list=Object.keys(rids);
     if(!list.length){ window.LICMAP={}; saLoadHO(function(){render(d);}); return; }
     var inq=list.map(function(r){return '"'+String(r).replace(/"/g,"")+'"';}).join(",");
-    fetch(SB+"/rest/v1/license_uploads?select=reservation_id,cnt,drivers&store=eq.spk&reservation_id=in.("+encodeURIComponent(inq)+")",
-      {headers:{"apikey":ANON,"Authorization":"Bearer "+ANON}})
-      .then(function(r){return r.json();})
-      .then(function(rows){ var m={}; (rows||[]).forEach(function(row){ if((row.cnt||0)>0) m[row.reservation_id]={c:row.cnt,d:row.drivers||1}; }); window.LICMAP=m; dmgLoad(function(){saLoadHO(function(){render(d);});}); })
+    stRpc("staff_license_counts",{p_store:"spk",p_token:TOKEN,p_resv:list})
+      .then(function(j){ var rows=j.rows; var m={}; (rows||[]).forEach(function(row){ if((row.cnt||0)>0) m[row.reservation_id]={c:row.cnt,d:row.drivers||1}; }); window.LICMAP=m; dmgLoad(function(){saLoadHO(function(){render(d);});}); })
       .catch(function(){ window.LICMAP=window.LICMAP||{}; dmgLoad(function(){saLoadHO(function(){render(d);});}); });
   }catch(e){ render(d); }
 }
